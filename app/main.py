@@ -40,8 +40,6 @@ st.set_page_config(page_title="DocuMind AI", page_icon="DM", layout="wide", init
 def load_core():
     from ingestion.document_loader import load_document
     from chunking.text_chunker import chunk_text
-    from vector_store.faiss_store import create_vector_store
-    from vector_store.bm25_store import create_bm25_index
     from graph.workflow import run_workflow
     from memory.session_memory import SessionMemory
     from memory.file_memory_manager import FileMemoryManager
@@ -71,8 +69,6 @@ def load_core():
     return dict(
         load_document=load_document,
         chunk_text=chunk_text,
-        create_vector_store=create_vector_store,
-        create_bm25_index=create_bm25_index,
         run_workflow=run_workflow,
         SessionMemory=SessionMemory,
         FileMemoryManager=FileMemoryManager,
@@ -135,6 +131,7 @@ def init(deps):
         "doc_ready": False,
         "doc_name": "",
         "doc_text": "",
+        "document_index": None,
         "prompts": [],
         "answer_mode": "detailed",
         "multi_docs": [],
@@ -1561,23 +1558,13 @@ def _default_prompts():
 
 
 def _build_indexes(chunks, deps, file_ext=""):
-    """
-    CSV/Excel → BM25 only.
-    Text docs → BM25 + FAISS (synchronous — used by switch_document only).
-    process_doc() bypasses this and calls each builder directly.
-    """
-    file_ext = (file_ext or "").lower()
-    if file_ext in {".csv", ".xlsx", ".xls"}:
-        deps["create_bm25_index"](chunks)
-        logger.debug("CSV/Excel: BM25 only (FAISS not needed)")
-        return
-    deps["create_bm25_index"](chunks)
-    try:
-        from vector_store.faiss_store import faiss_enabled
-        if faiss_enabled():
-            deps["create_vector_store"](chunks)   # sync — intentional for switching
-    except Exception as e:
-        logger.warning(f"FAISS skipped: {e}")
+    """Create an index owned by this document and start semantic indexing."""
+    from retrieval.document_index import DocumentIndex
+
+    enable_vector = (file_ext or "").lower() not in {".csv", ".xlsx", ".xls"}
+    index = DocumentIndex(chunks, enable_vector=enable_vector)
+    index.start_vector_build()
+    return index
 
 
 def process_doc(f, deps):
@@ -1637,7 +1624,7 @@ def process_doc(f, deps):
         step(50, f"Created {len(chunks)} chunks")
 
         step(55, "Building keyword index...")
-        deps["create_bm25_index"](chunks)
+        index = _build_indexes(chunks, deps, file_ext)
         step(90, "Almost ready...")
         prompts = []
 
@@ -1650,6 +1637,7 @@ def process_doc(f, deps):
         st.session_state.file_path  = tmp_path
         st.session_state.doc_name   = f.name
         st.session_state.doc_text   = text
+        st.session_state.document_index = index
         st.session_state.prompts         = []
         st.session_state.prompts_pending = True
         st.session_state.doc_ready  = True          # <── UI unlocks HERE
@@ -1661,23 +1649,12 @@ def process_doc(f, deps):
         existing = [d["name"] for d in st.session_state.multi_docs]
         if f.name not in existing:
             st.session_state.multi_docs.append(
-                {"name": f.name, "path": tmp_path, "text": text, "chunks": chunks}
+                {"name": f.name, "path": tmp_path, "text": text, "chunks": chunks, "index": index}
             )
         else:
             for d in st.session_state.multi_docs:
                 if d["name"] == f.name:
-                    d.update({"path": tmp_path, "text": text, "chunks": chunks})
-
-        # ── PHASE 2: FAISS in background (non-blocking) ────────────────────────────────────────
-        # UI is already live. FAISS embeds chunks silently; vector_search()
-        # returns [] until it finishes, and hybrid_retriever uses BM25-only.
-        if not is_struct:
-            try:
-                from vector_store.faiss_store import create_vector_store_background
-                create_vector_store_background(chunks)
-                logger.debug("FAISS background build launched")
-            except Exception as e:
-                logger.warning(f"FAISS background launch failed: {e}")
+                    d.update({"path": tmp_path, "text": text, "chunks": chunks, "index": index})
 
         return True
 
@@ -1709,13 +1686,15 @@ def process_multi_parallel(files, deps):
                 all_docs.append(doc)
     if all_docs:
         prog.progress(70); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Building indexes...</p>", unsafe_allow_html=True)
-        active = all_docs[-1]; _build_indexes(active["chunks"], deps)
+        active = all_docs[-1]
+        active["index"] = _build_indexes(active["chunks"], deps, os.path.splitext(active["path"])[1])
         existing = [d["name"] for d in st.session_state.multi_docs]
         for doc in all_docs:
             if doc["name"] not in existing: st.session_state.multi_docs.append(doc)
         prog.progress(90); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Generating prompts...</p>", unsafe_allow_html=True)
         st.session_state.file_path = active["path"]; st.session_state.doc_name = active["name"]
         st.session_state.doc_text = active["text"]; st.session_state.prompts = gen_prompts(active["text"])
+        st.session_state.document_index = active["index"]
         st.session_state.doc_ready = True; st.session_state.chat = []
         st.session_state.pending = {}; st.session_state.quiz_store = {}
         st.session_state.memory = st.session_state.fmm.get_memory(active["name"])
@@ -1723,24 +1702,20 @@ def process_multi_parallel(files, deps):
     return len(all_docs)
 
 def switch_document(doc, deps):
-    """Switch active document. Indexes are built once and cached — instant after first visit."""
+    """Switch to the index owned by this document and session."""
     doc_name  = doc["name"]
-    cache_key = f"_idx_ready_{doc_name}"
- 
-    if not st.session_state.get(cache_key):
-        # First visit: build indexes once, then cache so future switches are instant
+    if doc.get("index") is None:
         with st.spinner(f"Switching to {doc_name}..."):
             chunks = doc.get("chunks")
             if not chunks:
                 chunks = deps["chunk_text"](doc["text"])
                 doc["chunks"] = chunks
-            _build_indexes(chunks, deps)
-        st.session_state[cache_key] = True
-    # If already cached: skip _build_indexes entirely — instant switch, no spinner
+            doc["index"] = _build_indexes(chunks, deps, os.path.splitext(doc["path"])[1])
  
     st.session_state.doc_name   = doc["name"]
     st.session_state.file_path  = doc["path"]
     st.session_state.doc_text   = doc["text"]
+    st.session_state.document_index = doc["index"]
     st.session_state.pending    = {}
     st.session_state.quiz_store = {}
     st.session_state.memory     = st.session_state.fmm.get_memory(doc["name"])
@@ -1900,6 +1875,7 @@ def answer_q(question, deps):
                     file_path=file_path,
                     answer_mode=st.session_state.answer_mode,
                     doc_text=st.session_state.doc_text,
+                    document_index=st.session_state.document_index,
                 )
                 if isinstance(result, dict):
                     answer   = result.get("answer", "") or result.get("output", "") or ""
