@@ -10,10 +10,10 @@
 
 ## Changes in this iteration
 
-1. Suggested questions begin with section-based fallbacks, then a background AI request replaces them with four distinct questions grounded in samples from the start, middle, and end of the document. Upload stays responsive.
+1. Suggested questions are prepared in the background and shown once complete. The AI request asks for four distinct questions grounded in samples from the start, middle, and end of the document. If the provider fails, section-based fallback questions are shown.
 2. Ordinary text document questions and summary actions now stream chunks to the chat. Provider fallback occurs before the first visible chunk.
 3. Short or referential follow-ups search using the prior question as context. Each document retains its own visible chat and memory while the Streamlit session is open.
-4. The workspace shows the filename without letting it dominate the page, plus quick actions, a text preview, and follow-up controls.
+4. The workspace shows the filename without letting it dominate the page, plus quick actions, a compact text preview, and a question-specific answer expansion control.
 5. PDF dependencies are declared and installed locally; the loader uses the current `pymupdf` import. Cached embedding snapshots are loaded locally when available.
 
 ## Current limits
@@ -36,7 +36,7 @@ Voice recordings are sent to the configured [Groq transcription service](https:/
 ## Retest
 
 1. Restart the Streamlit process so the new Python code and dependencies load.
-2. Upload two different PDFs. Check that tailored questions replace the initial ones and refer to different concrete concepts.
-3. Ask a question, then use **Show evidence** and **Go deeper**. Verify that the response arrives incrementally and uses the earlier topic.
+2. Upload two different PDFs. Check that each set of suggested questions appears once and refers to concrete concepts in that PDF.
+3. Ask a question, expand its **Source passages**, and select **Expand this answer**. Verify that the response arrives incrementally and uses the earlier topic.
 4. Switch between documents and verify that each chat reappears with its own history.
 5. Generate a quiz and test exports separately; those paths have not been converted to streaming.
