@@ -1,7 +1,6 @@
 ﻿import time
-from langchain_core.prompts import PromptTemplate
 from loguru import logger
-from utils.llm_provider import get_shared_llm
+from utils.llm_provider import LLMServiceError, invoke_with_fallback
 
 
 def generate_answer(
@@ -75,43 +74,17 @@ RULES:
 
 ANSWER:"""
 
-    for attempt in range(3):
-        try:
-            llm    = get_shared_llm(temperature=0.1)
-            prompt = PromptTemplate(
-                input_variables=["context", "question", "mode_text",
-                                 "history_block", "followup_note"],
-                template=tpl,
-            )
-            result = (prompt | llm).invoke({
-                "context":       effective_context[:7000],
-                "question":      question,
-                "mode_text":     mode_text,
-                "history_block": history_block,
-                "followup_note": followup_note,
-            })
-            answer = (result.content.strip()
-                      if hasattr(result, "content") else str(result).strip())
-            if not answer:
-                raise ValueError("empty")
+    try:
+        answer = invoke_with_fallback(tpl, {
+            "context": effective_context[:7000],
+            "question": question,
+            "mode_text": mode_text,
+            "history_block": history_block,
+            "followup_note": followup_note,
+        }, temp=0.1)
+    except LLMServiceError as exc:
+        return {"answer": str(exc), "evidence": [], "mode": answer_mode}
 
-            chunks   = effective_context.split("\n\n---\n\n")
-            evidence = [c.strip() for c in chunks if len(c.strip()) > 80][:4]
-            return {"answer": answer, "evidence": evidence, "mode": answer_mode}
-
-        except Exception as e:
-            err = str(e)
-            if "429" in err or "RESOURCE_EXHAUSTED" in err or "rate_limit" in err.lower():
-                wait = 30 * (attempt + 1)
-                logger.warning(f"Rate limit — waiting {wait}s")
-                time.sleep(wait)
-            else:
-                logger.error(f"QA error: {e}")
-                if attempt == 2:
-                    break
-
-    return {
-        "answer": "The AI service is temporarily busy. Please try again.",
-        "evidence": [],
-        "mode": answer_mode,
-    }
+    chunks = effective_context.split("\n\n---\n\n")
+    evidence = [c.strip() for c in chunks if len(c.strip()) > 80][:4]
+    return {"answer": answer, "evidence": evidence, "mode": answer_mode}

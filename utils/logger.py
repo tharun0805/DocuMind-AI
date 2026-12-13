@@ -16,7 +16,7 @@ _logger.add(
     format=(
         "<green>{time:HH:mm:ss}</green> | "
         "<level>{level: <8}</level> | "
-        "<cyan>{extra[module]}</cyan> | "
+        "<cyan>{module}</cyan> | "
         "<level>{message}</level>"
     ),
     colorize=True,
@@ -32,7 +32,7 @@ _logger.add(
     format=(
         "{time:YYYY-MM-DD HH:mm:ss.SSS} | "
         "{level: <8} | "
-        "{extra[module]: <30} | "
+        "{module: <30} | "
         "{message}"
     ),
     encoding="utf-8",
@@ -51,7 +51,7 @@ _logger.add(
     format=(
         "{time:YYYY-MM-DD HH:mm:ss.SSS} | "
         "{level: <8} | "
-        "{extra[module]: <30} | "
+        "{module: <30} | "
         "{message}\n{exception}"
     ),
     encoding="utf-8",

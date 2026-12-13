@@ -1,5 +1,4 @@
 import os
-import time
 import streamlit as st
 from dotenv import load_dotenv
 from loguru import logger
@@ -7,9 +6,39 @@ from loguru import logger
 load_dotenv()
  
 # ── Retry configuration ───────────────────────────────────────────
-_MAX_RETRIES = 3
-_INITIAL_BACKOFF = 5   # seconds
-_BACKOFF_MULTIPLIER = 2
+class LLMServiceError(RuntimeError):
+    """An error safe to show to the user without exposing provider details."""
+
+
+def invoke_with_fallback(prompt_template: str, inputs: dict, temp: float = 0.3) -> str:
+    """Try each configured provider once, without blocking the UI on long retries."""
+    from langchain_core.prompts import PromptTemplate
+
+    prompt = PromptTemplate(input_variables=list(inputs.keys()), template=prompt_template)
+    providers = [("Groq", _groq_llm(temp)), ("Gemini", _gemini_llm(temp))]
+    available = [(name, llm) for name, llm in providers if llm is not None]
+    if not available:
+        raise LLMServiceError("No AI provider is configured. Add a valid Groq or Google API key.")
+
+    failures = []
+    for name, llm in available:
+        try:
+            result = (prompt | llm).invoke(inputs)
+            content = result.content if hasattr(result, "content") else str(result)
+            if isinstance(content, list):
+                content = "\n".join(str(part.get("text", "")) if isinstance(part, dict) else str(part) for part in content)
+            if str(content).strip():
+                return str(content).strip()
+            raise ValueError("empty response")
+        except Exception as exc:
+            logger.warning(f"{name} request failed: {type(exc).__name__}: {exc}")
+            failures.append(str(exc).lower())
+
+    if any(any(token in error for token in ("401", "403", "invalid api key", "authentication")) for error in failures):
+        raise LLMServiceError("The AI provider rejected an API key. Check the keys in your .env file.")
+    if any(any(token in error for token in ("429", "quota", "rate limit", "rate_limit", "resource_exhausted")) for error in failures):
+        raise LLMServiceError("The AI provider is rate limited or out of quota. Please try later or check your API quotas.")
+    raise LLMServiceError("The AI provider could not complete the request. Check your connection and the app logs.")
  
  
 # ── Cached LLM instances ──────────────────────────────────────────
@@ -22,12 +51,12 @@ def _groq_llm(temperature: float = 0.3):
     try:
         from langchain_groq import ChatGroq
         llm = ChatGroq(
-            model="llama-3.3-70b-versatile",
+            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
             groq_api_key=key,
             temperature=temperature,
-            max_tokens=2048,
+            max_tokens=3072,
         )
-        logger.info("[LLM] Groq llama-3.3-70b-versatile instance cached")
+        logger.info("[LLM] Groq instance cached")
         return llm
     except Exception as e:
         logger.warning(f"[LLM] Groq init failed: {e}")
@@ -76,63 +105,5 @@ def get_shared_llm(temperature: float = 0.3):
 # ── Retry wrapper ─────────────────────────────────────────────────
  
 def llm_call(prompt_template: str, inputs: dict, temp: float = 0.3) -> str:
-    """
-    Run a prompt with automatic rate-limit retry and timing.
- 
-    Args:
-        prompt_template: A string template with {placeholders}.
-        inputs:          Dict matching the placeholders.
-        temp:            LLM temperature (0.0–1.0).
- 
-    Returns:
-        The LLM response as a plain string.
- 
-    Raises:
-        RuntimeError if all retries are exhausted.
-    """
-    from langchain_core.prompts import PromptTemplate
- 
-    prompt = PromptTemplate(
-        input_variables=list(inputs.keys()),
-        template=prompt_template,
-    )
-    backoff = _INITIAL_BACKOFF
- 
-    for attempt in range(1, _MAX_RETRIES + 1):
-        try:
-            t_start = time.perf_counter()
-            llm = get_shared_llm(temperature=temp)
-            chain = prompt | llm
-            result = chain.invoke(inputs)
-            duration = time.perf_counter() - t_start
- 
-            content = result.content if hasattr(result, "content") else str(result)
-            logger.info(
-                f"[LLM] Call completed in {duration:.3f}s "
-                f"(attempt {attempt}/{_MAX_RETRIES})"
-            )
-            return content.strip()
- 
-        except Exception as e:
-            err_str = str(e).lower()
-            is_rate_limit = any(k in err_str for k in [
-                "429", "rate_limit", "resource_exhausted",
-                "quota", "too many requests"
-            ])
- 
-            if is_rate_limit and attempt < _MAX_RETRIES:
-                logger.warning(
-                    f"[LLM] Rate limit hit (attempt {attempt}/{_MAX_RETRIES}). "
-                    f"Retrying in {backoff}s..."
-                )
-                time.sleep(backoff)
-                backoff *= _BACKOFF_MULTIPLIER
-                continue
- 
-            logger.error(f"[LLM] Call failed after {attempt} attempt(s): {e}")
-            raise
- 
-    raise RuntimeError(
-        f"LLM call failed after {_MAX_RETRIES} retries. "
-        "The AI service may be temporarily unavailable."
-    )
+    """Run a prompt through the first available provider, then the fallback."""
+    return invoke_with_fallback(prompt_template, inputs, temp)

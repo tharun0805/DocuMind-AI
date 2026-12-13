@@ -2,7 +2,7 @@
 
 **Intelligent Document Intelligence Platform**
 
-Upload any document. Ask anything in plain English. Get instant AI-powered answers, charts, quizzes, and knowledge — all private.
+Upload a document, ask questions in plain English, and create answers, charts, and quizzes. AI requests send relevant document text to the configured Groq or Google provider.
 
 **Live Demo:** https://documind-ai.streamlit.app
 
@@ -51,7 +51,7 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 | Component | Technology |
 |-----------|-----------|
 | Interface | Streamlit |
-| Primary LLM | Groq LLaMA 3.3 70B |
+| Primary LLM | Groq GPT OSS 20B (configurable with `GROQ_MODEL`) |
 | Fallback LLM | Google Gemini 2.5 Flash |
 | Embeddings | sentence-transformers all-MiniLM-L6-v2 |
 | Vector Search | FAISS |
@@ -115,6 +115,7 @@ Open the `.env` file and add your API keys:
 ```
 GOOGLE_API_KEY=paste_your_google_key_here
 GROQ_API_KEY=paste_your_groq_key_here
+GROQ_MODEL=openai/gpt-oss-20b
 ```
 
 ### 5. Cache the embedding model (recommended)
@@ -297,6 +298,7 @@ DocuMind-AI/
 | Variable | Required | Where to get it |
 |----------|----------|----------------|
 | `GROQ_API_KEY` | Recommended | https://console.groq.com |
+| `GROQ_MODEL` | Optional | Defaults to `openai/gpt-oss-20b` |
 | `GOOGLE_API_KEY` | Required | https://aistudio.google.com/app/apikey |
 
 Groq is recommended because it is 10x faster than Gemini on the free tier. If Groq is not set, the app automatically uses Gemini as a fallback.

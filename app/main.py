@@ -17,6 +17,7 @@ import json
 import re
 import threading
 import time
+from html import escape
 
 import streamlit as st
 from loguru import logger
@@ -48,23 +49,19 @@ def load_core():
     # Background hardcoding guard — daemon thread, never blocks the UI
     def _run_guard():
         try:
-            from utils.validator import scan_source_files
+            from utils.security_audit import scan_for_secrets
             root       = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            violations = scan_source_files(root)
+            violations = scan_for_secrets(root)
             if violations:
                 logger.warning(f"HARDCODING GUARD: {len(violations)} issue(s) found:")
-                for fpath, lineno, line_text, label in violations:
-                    logger.warning(f"  {fpath}:{lineno} [{label}] → {line_text[:100]}")
+                for finding in violations:
+                    logger.warning(f"  {finding['file']}:{finding['line']} [{finding['type']}]")
             else:
                 logger.debug("HARDCODING GUARD: clean.")
         except Exception as e:
             logger.debug(f"HARDCODING GUARD skipped: {e}")
 
     threading.Thread(target=_run_guard, daemon=True).start()
-
-    # Pre-warm embedding model while user is on the upload screen
-    from embeddings.embedding_model import get_embedding_model as _gw
-    threading.Thread(target=_gw, daemon=True).start()
 
     return dict(
         load_document=load_document,
@@ -84,10 +81,10 @@ def _llm_groq():
         try:
             from langchain_groq import ChatGroq
             return ChatGroq(
-                model="llama-3.3-70b-versatile",
+                model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
                 groq_api_key=key,
                 temperature=0.3,
-                max_tokens=2048,
+                max_tokens=3072,
             )
         except Exception:
             pass
@@ -155,6 +152,30 @@ def init(deps):
         st.session_state["memory"] = deps["SessionMemory"]()
     if "fmm" not in st.session_state:
         st.session_state["fmm"] = deps["FileMemoryManager"]()
+
+
+def _reconcile_uploaded_documents(files, deps):
+    """Keep processed state aligned with files still present in the uploader."""
+    from app.document_state import reset_document_state, retained_documents
+
+    if not st.session_state.get("doc_ready"):
+        return
+    documents = st.session_state.get("multi_docs", [])
+    retained = retained_documents(documents, files)
+    if len(retained) == len(documents):
+        return
+    retained_names = {doc["name"] for doc in retained}
+    from app.document_state import discard_temp_file
+    for document in documents:
+        if document["name"] not in retained_names:
+            st.session_state.fmm.clear_memory(document["name"])
+            discard_temp_file(document.get("path", ""))
+    st.session_state.multi_docs = retained
+    if not retained:
+        reset_document_state(st.session_state, deps["SessionMemory"])
+    elif st.session_state.doc_name not in {doc["name"] for doc in retained}:
+        switch_document(retained[0], deps)
+    st.rerun()
 
 
 def detect_intent(q):
@@ -233,40 +254,9 @@ def detect_intent(q):
     }
 
 def llm_call(tpl, vars_, temp=0.3):
-    """
-    Call the LLM with automatic Groq → Gemini fallback.
+    from utils.llm_provider import invoke_with_fallback
 
-    Previously: a single un-guarded invoke() — any Groq 429 propagated
-    straight to the caller's except block and dumped raw document text.
-
-    Now:
-    • Try Groq first.
-    • On 429 / rate-limit → immediately switch to Gemini (no wait).
-    • Any other Groq error → re-raise so the caller knows what failed.
-    • If Groq is unavailable → go straight to Gemini.
-    """
-    from langchain_core.prompts import PromptTemplate
-    prompt = PromptTemplate(input_variables=list(vars_.keys()), template=tpl)
-
-    def _extract(r):
-        return (r.content if hasattr(r, "content") else str(r)).strip()
-
-    groq = _llm_groq()
-    if groq:
-        try:
-            return _extract((prompt | groq).invoke(vars_))
-        except Exception as e:
-            err = str(e)
-            if any(tok in err for tok in ("429", "rate_limit", "rate limit",
-                                          "RESOURCE_EXHAUSTED", "quota")):
-                logger.warning("Groq rate-limited → switching to Gemini")
-                # fall through to Gemini below
-            else:
-                raise   # real error — let the caller handle it
-
-    # Gemini fallback (or primary if no Groq key)
-    gemini = _llm_gemini()
-    return _extract((prompt | gemini).invoke(vars_))
+    return invoke_with_fallback(tpl, vars_, temp)
 
 
 
@@ -346,7 +336,8 @@ ANSWER:"""
         return ans
     except Exception as e:
         logger.error(f"direct_summarize: {e}")
-        return "The AI service is temporarily busy. Please try again in a moment."
+        from utils.llm_provider import LLMServiceError
+        return str(e) if isinstance(e, LLMServiceError) else "The AI request failed. Please check the app logs."
 
 
 
@@ -755,59 +746,12 @@ WRONG3: [plausible but incorrect option]
 
     try:
         raw = llm_call(tpl, {"text": sampled}, temp=0.3)
-        questions = []
-        labels = ["A", "B", "C", "D"]
-
-        for block in re.split(r"\n\s*\n", raw.strip()):
-            parsed = {}
-            for ln in [l.strip() for l in block.strip().split("\n") if l.strip()]:
-                if ":" in ln:
-                    key, val = ln.split(":", 1)
-                    parsed[key.strip().upper()] = val.strip()
-
-            q_text = parsed.get("Q", "")
-            correct_text = parsed.get("CORRECT", "")
-            wrongs = [
-                parsed.get("WRONG1", ""),
-                parsed.get("WRONG2", ""),
-                parsed.get("WRONG3", "")
-            ]
-            wrongs = [w for w in wrongs if w and w.lower() != correct_text.lower()]
-
-            # Skip trivial or forbidden questions
-            if not q_text or not correct_text or len(wrongs) < 2:
-                continue
-            q_lower = q_text.lower()
-            forbidden_q = [
-                "what is the title", "who wrote", "who is the author",
-                "what is the name of the document", "what type of document"
-            ]
-            if any(f in q_lower for f in forbidden_q):
-                continue
-
-            # Build and shuffle options
-            all_opts = [correct_text] + wrongs[:3]
-            while len(all_opts) < 4:
-                all_opts.append("Not mentioned in the document")
-            random.shuffle(all_opts)
-
-            try:
-                correct_label = labels[all_opts.index(correct_text)]
-            except ValueError:
-                continue
-
-            options = [(labels[i], all_opts[i]) for i in range(len(all_opts))]
-            questions.append({
-                "question": q_text,
-                "options": options,
-                "answer": correct_label
-            })
-
-        return questions[:5]
+        from app.quiz_parser import parse_quiz
+        return parse_quiz(raw)
 
     except Exception as e:
         logger.error(f"gen_quiz: {e}")
-        return []
+        return {"error": str(e)}
 
 def _render_quiz_legacy(quiz, ks):
     if not quiz:
@@ -826,7 +770,7 @@ def _render_quiz_legacy(quiz, ks):
             f"border-radius:12px;padding:16px 20px;margin:10px 0;'>"
             f"<span style='color:rgba(139,92,246,0.5);font-size:0.6rem;font-weight:800;"
             f"text-transform:uppercase;letter-spacing:2px;'>Question {i}</span>"
-            f"<p style='color:#e2e8f0;font-size:0.9rem;font-weight:600;margin:8px 0 0;'>{q['question']}</p></div>",
+            f"<p style='color:#e2e8f0;font-size:0.9rem;font-weight:600;margin:8px 0 0;'>{escape(q['question'])}</p></div>",
             unsafe_allow_html=True)
         if q.get("options"):
 
@@ -846,8 +790,11 @@ def _render_quiz_legacy(quiz, ks):
 
 
 def render_quiz(quiz, ks):
+    if isinstance(quiz, dict) and quiz.get("error"):
+        st.error(quiz["error"])
+        return
     if not quiz:
-        st.warning("Could not generate quiz. Try asking again.")
+        st.warning("The AI returned an incomplete quiz. Please try again with a shorter document or check the app logs.")
         return
     import hashlib as _hl
     st.markdown(
@@ -868,7 +815,7 @@ def render_quiz(quiz, ks):
             f"<span style='color:rgba(139,92,246,0.55);font-size:0.59rem;font-weight:800;"
             f"text-transform:uppercase;letter-spacing:2px;'>Question {i} of {len(quiz)}</span>"
             f"<p style='color:#e2e8f0;font-size:0.88rem;font-weight:600;margin:8px 0 0;line-height:1.5;'>"
-            f"{q['question']}</p></div>",
+            f"{escape(q['question'])}</p></div>",
             unsafe_allow_html=True)
         if q.get("options"):
             radio_key = f"quiz_r_{i}_{ks}_{qhash}"
@@ -1558,22 +1505,28 @@ def _default_prompts():
 
 
 def _build_indexes(chunks, deps, file_ext=""):
-    """Create an index owned by this document and start semantic indexing."""
+    """Build the fast keyword index owned by this document."""
     from retrieval.document_index import DocumentIndex
 
     enable_vector = (file_ext or "").lower() not in {".csv", ".xlsx", ".xls"}
     index = DocumentIndex(chunks, enable_vector=enable_vector)
-    index.start_vector_build()
     return index
 
 
 def process_doc(f, deps):
     import tempfile
     import hashlib
+    from app.document_state import discard_temp_file
 
+    tmp_path = ""
     try:
         suffix    = "." + f.name.split(".")[-1]
         raw_bytes = f.getvalue()
+        file_hash = hashlib.sha256(raw_bytes).hexdigest()
+        if (st.session_state.get("_doc_hash") == file_hash
+                and st.session_state.get("doc_name") == f.name
+                and st.session_state.get("doc_ready")):
+            return True
 
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(raw_bytes)
@@ -1581,12 +1534,11 @@ def process_doc(f, deps):
 
         ok, msg = deps["validate_file"](tmp_path)
         if not ok:
+            discard_temp_file(tmp_path)
             st.error(msg)
             return False
 
         file_ext  = os.path.splitext(tmp_path)[1].lower()
-        file_hash = hashlib.md5(raw_bytes).hexdigest()
-        is_struct = file_ext in {".csv", ".xlsx", ".xls"}
 
         prog   = st.progress(0)
         status = st.empty()
@@ -1597,22 +1549,6 @@ def process_doc(f, deps):
                 f"<p style='color:#a5b4fc;font-size:0.82rem;margin:4px 0;'>⚙ {lbl}</p>",
                 unsafe_allow_html=True,
             )
-
-        # ── Hash cache: same file → instant ──────────────────────────────────
-        if (st.session_state.get("_doc_hash") == file_hash
-                and st.session_state.get("doc_name") == f.name
-                and st.session_state.get("doc_ready")):
-            step(100, "Document unchanged — ready instantly!")
-            prog.empty()
-            status.empty()
-            st.session_state.file_path = tmp_path
-            return True
-
-        # Pre-warm embedding model NOW (non-blocking) so it's loaded by the
-        # time the background FAISS thread starts.
-        if not is_struct:
-            from embeddings.embedding_model import get_embedding_model as _gw
-            threading.Thread(target=_gw, daemon=True).start()
 
         # ── PHASE 1: Read + Chunk + BM25 + Prompts (blocking, fast) ──────────────
         step(10, "Reading document...")
@@ -1638,12 +1574,14 @@ def process_doc(f, deps):
         st.session_state.doc_name   = f.name
         st.session_state.doc_text   = text
         st.session_state.document_index = index
-        st.session_state.prompts         = []
-        st.session_state.prompts_pending = True
+        from app.prompt_suggestions import suggested_questions
+        st.session_state.prompts = suggested_questions(text, f.name)
+        st.session_state.prompts_pending = False
         st.session_state.doc_ready  = True          # <── UI unlocks HERE
         st.session_state.chat       = []
         st.session_state.pending    = {}
         st.session_state.quiz_store = {}
+        st.session_state.fmm.clear_memory(f.name)
         st.session_state.memory     = st.session_state.fmm.get_memory(f.name)
 
         existing = [d["name"] for d in st.session_state.multi_docs]
@@ -1654,11 +1592,14 @@ def process_doc(f, deps):
         else:
             for d in st.session_state.multi_docs:
                 if d["name"] == f.name:
+                    discard_temp_file(d.get("path", ""))
                     d.update({"path": tmp_path, "text": text, "chunks": chunks, "index": index})
 
+        index.start_vector_build()
         return True
 
     except Exception as e:
+        discard_temp_file(tmp_path)
         logger.error(f"process_doc: {e}")
         st.error(str(e))
         return False
@@ -1666,15 +1607,24 @@ def process_doc(f, deps):
 def process_multi_parallel(files, deps):
     import tempfile
     from concurrent.futures import ThreadPoolExecutor, as_completed
+    from app.document_state import discard_temp_file
     prog = st.progress(0); status = st.empty(); total = len(files); done = 0; all_docs = []
     def proc_one(f):
-        suffix = "." + f.name.split(".")[-1]
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            tmp.write(f.getvalue()); p = tmp.name
-        ok, msg = deps["validate_file"](p)
-        if not ok: return f.name, None, msg
-        text = deps["load_document"](p); chunks = deps["chunk_text"](text)
-        return f.name, {"name": f.name, "path": p, "text": text, "chunks": chunks}, None
+        p = ""
+        try:
+            suffix = "." + f.name.split(".")[-1]
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                tmp.write(f.getvalue()); p = tmp.name
+            ok, msg = deps["validate_file"](p)
+            if not ok:
+                discard_temp_file(p)
+                return f.name, None, msg
+            text = deps["load_document"](p); chunks = deps["chunk_text"](text)
+            return f.name, {"name": f.name, "path": p, "text": text, "chunks": chunks}, None
+        except Exception as exc:
+            discard_temp_file(p)
+            logger.warning(f"Could not process {f.name}: {exc}")
+            return f.name, None, "Could not read this file."
     with ThreadPoolExecutor(max_workers=min(total, 3)) as ex:
         futs = {ex.submit(proc_one, f): f.name for f in files}
         for fut in as_completed(futs):
@@ -1693,12 +1643,15 @@ def process_multi_parallel(files, deps):
             if doc["name"] not in existing: st.session_state.multi_docs.append(doc)
         prog.progress(90); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Generating prompts...</p>", unsafe_allow_html=True)
         st.session_state.file_path = active["path"]; st.session_state.doc_name = active["name"]
-        st.session_state.doc_text = active["text"]; st.session_state.prompts = gen_prompts(active["text"])
+        from app.prompt_suggestions import suggested_questions
+        st.session_state.doc_text = active["text"]
+        st.session_state.prompts = suggested_questions(active["text"], active["name"])
         st.session_state.document_index = active["index"]
         st.session_state.doc_ready = True; st.session_state.chat = []
         st.session_state.pending = {}; st.session_state.quiz_store = {}
         st.session_state.memory = st.session_state.fmm.get_memory(active["name"])
-    prog.progress(100); time.sleep(0.3); prog.empty(); status.empty()
+        active["index"].start_vector_build()
+    prog.progress(100); prog.empty(); status.empty()
     return len(all_docs)
 
 def switch_document(doc, deps):
@@ -1716,9 +1669,14 @@ def switch_document(doc, deps):
     st.session_state.file_path  = doc["path"]
     st.session_state.doc_text   = doc["text"]
     st.session_state.document_index = doc["index"]
+    from app.prompt_suggestions import suggested_questions
+    st.session_state.prompts    = suggested_questions(doc["text"], doc["name"])
+    st.session_state.prompts_pending = False
+    st.session_state.chat       = []
     st.session_state.pending    = {}
     st.session_state.quiz_store = {}
     st.session_state.memory     = st.session_state.fmm.get_memory(doc["name"])
+    doc["index"].start_vector_build()
 
 
 
@@ -2137,29 +2095,29 @@ body{background:radial-gradient(ellipse at 30% 20%,rgba(99,102,241,0.07) 0%,tran
 .badge{display:inline-flex;align-items:center;gap:8px;background:rgba(99,102,241,0.08);border:1px solid rgba(99,102,241,0.22);border-radius:100px;padding:7px 20px;font-size:0.61rem;font-weight:700;color:#818cf8;letter-spacing:3px;text-transform:uppercase;margin-bottom:30px;animation:up 0.4s ease forwards;}
 .dot{width:5px;height:5px;background:#22c55e;border-radius:50%;animation:blink 2s ease infinite;box-shadow:0 0 6px #22c55e;}
 h1{font-size:clamp(2.6rem,7vw,5.4rem);font-weight:900;letter-spacing:-3.5px;line-height:0.96;margin-bottom:20px;background:linear-gradient(135deg,#fff 0%,#c7d2fe 20%,#a5b4fc 40%,#06b6d4 65%,#a5b4fc 80%,#fff 100%);background-size:300% auto;-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;animation:flow 5s linear infinite,up 0.6s ease forwards;}
-.sub{font-size:0.98rem;color:#374151;max-width:440px;line-height:1.85;margin:0 auto 44px;animation:up 0.8s ease forwards;}
+.sub{font-size:0.98rem;color:#94a3b8;max-width:440px;line-height:1.85;margin:0 auto 44px;animation:up 0.8s ease forwards;}
 .sub b{color:#6366f1;font-weight:600;}
 .stats{display:flex;border:1px solid rgba(255,255,255,0.06);border-radius:14px;overflow:hidden;background:rgba(8,10,22,0.85);max-width:520px;margin:0 auto 52px;animation:up 1s ease forwards;}
 .s{flex:1;padding:18px 8px;text-align:center;border-right:1px solid rgba(255,255,255,0.05);}
 .s:last-child{border-right:none;}
 .sv{font-size:1.5rem;font-weight:900;background:linear-gradient(135deg,#a5b4fc,#06b6d4);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;display:block;}
-.sl{font-size:0.55rem;color:#1e293b;text-transform:uppercase;letter-spacing:2px;margin-top:3px;display:block;}
+.sl{font-size:0.55rem;color:#94a3b8;text-transform:uppercase;letter-spacing:2px;margin-top:3px;display:block;}
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;max-width:880px;margin:0 auto;animation:up 1.2s ease forwards;}
 .card{background:rgba(8,10,22,0.7);border:1px solid rgba(255,255,255,0.05);border-radius:13px;padding:18px 14px;text-align:left;transition:all 0.28s;}
 .card:hover{border-color:rgba(99,102,241,0.28);transform:translateY(-4px);box-shadow:0 14px 35px rgba(99,102,241,0.13);}
 .num{font-size:0.57rem;font-weight:800;color:rgba(99,102,241,0.38);letter-spacing:3px;text-transform:uppercase;margin-bottom:8px;}
 .ico{font-size:1rem;margin-bottom:7px;display:block;}
 .nm{color:#e2e8f0;font-size:0.82rem;font-weight:700;margin-bottom:4px;}
-.tx{color:#1e293b;font-size:0.7rem;line-height:1.55;}
+.tx{color:#94a3b8;font-size:0.7rem;line-height:1.55;}
 </style></head><body>
 <div class="badge"><div class="dot"></div>Enterprise Document Intelligence</div>
 <h1>DocuMind AI</h1>
-<p class="sub">Upload any document. Ask in <b>plain English</b>.<br>Get precise answers, charts, quizzes, and exports instantly.</p>
+<p class="sub">Upload a document and ask in <b>plain English</b>.<br>Explore answers, charts, quizzes, and exports in one workspace.</p>
 <div class="stats">
 <div class="s"><span class="sv">6+</span><span class="sl">Formats</span></div>
 <div class="s"><span class="sv">5</span><span class="sl">AI Agents</span></div>
 <div class="s"><span class="sv">20+</span><span class="sl">Features</span></div>
-<div class="s"><span class="sv">100%</span><span class="sl">Private</span></div></div>
+<div class="s"><span class="sv">Scoped</span><span class="sl">Session data</span></div></div>
 <div class="grid">
 <div class="card"><div class="num">01</div><span class="ico">📊</span><div class="nm">Auto Charts</div><div class="tx">Ask "show chart" for interactive Plotly graphs</div></div>
 <div class="card"><div class="num">02</div><span class="ico">📝</span><div class="nm">Quiz Mode</div><div class="tx">Ask "give me a quiz" for MCQ with instant checking</div></div>
@@ -2287,11 +2245,12 @@ def _show_upload_sidebar_only():
         files = st.file_uploader(
             "upload", type=["pdf","docx","pptx","ppt","xlsx","csv","txt"],
             accept_multiple_files=True, label_visibility="collapsed",
+            key=f"upload_{st.session_state.get('_upload_generation', 0)}",
         )
         if files:
             for f in files:
                 st.markdown(
-                    f"<div class='doc-card'><div class='doc-name'>{f.name}</div>"
+                    f"<div class='doc-card'><div class='doc-name'>{escape(f.name)}</div>"
                     f"<div class='doc-size'>{f.size/1024:.0f} KB</div></div>",
                     unsafe_allow_html=True)
             lbl = f"Process {len(files)} Files" if len(files) > 1 else "Process Document"
@@ -2327,6 +2286,8 @@ def main():
 
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown(SIDEBAR_CSS, unsafe_allow_html=True)
+    from app.ui_styles import WORKSPACE_CSS
+    st.markdown(WORKSPACE_CSS, unsafe_allow_html=True)
 
 
 
@@ -2348,14 +2309,9 @@ def main():
     # Runs in main Streamlit thread so session_state updates correctly.
     # This is triggered on the first rerun after document upload.
     if st.session_state.get("prompts_pending") and st.session_state.get("doc_ready"):
-        with st.spinner("Generating smart questions from your document..."):
-            try:
-                result = gen_prompts(st.session_state.doc_text)
-                st.session_state.prompts = result if (result and len(result) >= 2) else _default_prompts()
-            except Exception:
-                st.session_state.prompts = _default_prompts()
+        from app.prompt_suggestions import suggested_questions
+        st.session_state.prompts = suggested_questions(st.session_state.doc_text, st.session_state.doc_name)
         st.session_state.prompts_pending = False
-        st.rerun()
 
 
     if st.session_state.get("_process_clicked") and not st.session_state.get("doc_ready"):
@@ -2424,10 +2380,12 @@ def main():
 </div>""", unsafe_allow_html=True)
         st.markdown("<span class='sec-lbl'>Upload Document(s)</span>", unsafe_allow_html=True)
         files = st.file_uploader("upload", type=["pdf","docx","pptx","ppt","xlsx","csv","txt"],
-                                  accept_multiple_files=True, label_visibility="collapsed")
+                                  accept_multiple_files=True, label_visibility="collapsed",
+                                  key=f"upload_{st.session_state.get('_upload_generation', 0)}")
+        _reconcile_uploaded_documents(files, deps)
         if files:
             for f in files:
-                st.markdown(f"<div class='doc-card'><div class='doc-name'>{f.name}</div><div class='doc-size'>{f.size/1024:.0f} KB</div></div>", unsafe_allow_html=True)
+                st.markdown(f"<div class='doc-card'><div class='doc-name'>{escape(f.name)}</div><div class='doc-size'>{f.size/1024:.0f} KB</div></div>", unsafe_allow_html=True)
             lbl = f"Process {len(files)} Files" if len(files) > 1 else "Process Document"
             if st.button(lbl, width="stretch"):
                 if len(files) == 1:
@@ -2454,7 +2412,7 @@ def main():
             )
             st.markdown("---")
             st.markdown("<span class='sec-lbl'>Active Document</span>", unsafe_allow_html=True)
-            st.markdown(f"<div class='doc-card'><div class='doc-name'>📄 {st.session_state.doc_name}</div></div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='doc-card'><div class='doc-name'>📄 {escape(st.session_state.doc_name)}</div></div>", unsafe_allow_html=True)
             st.markdown(f"<div class='msg-c'><span class='mc-n'>{len(st.session_state.chat)}</span><span class='mc-l'>Messages</span></div>", unsafe_allow_html=True)
             if len(st.session_state.multi_docs) > 1:
                 st.markdown("---")
@@ -2466,7 +2424,7 @@ def main():
                     st.markdown(
                         f"<div style='color:{color};font-size:0.77rem;padding:3px 0;"
                         f"overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>"
-                        f"{marker} {doc['name']}</div>",
+                        f"{marker} {escape(doc['name'])}</div>",
                         unsafe_allow_html=True,
                     )
                     if not is_active:
@@ -2488,18 +2446,28 @@ def main():
                     st.session_state.pending = {}; st.session_state.quiz_store = {}; st.rerun()
             with cc2:
                 if st.button("New File", width="stretch"):
-                    for k in ["doc_ready","file_path","doc_name","doc_text","chat","prompts","multi_docs","pending","quiz_store","is_processing","stop_requested"]:
-                        st.session_state[k] = ([] if k in ["chat","prompts","multi_docs"] else {} if k in ["pending","quiz_store"] else False if k in ["doc_ready","is_processing","stop_requested"] else "")
-                    st.session_state.memory = deps["SessionMemory"](); st.rerun()
+                    from app.document_state import reset_document_state
+                    reset_document_state(st.session_state, deps["SessionMemory"])
+                    st.session_state["_upload_generation"] = st.session_state.get("_upload_generation", 0) + 1
+                    st.rerun()
 
     if not st.session_state.doc_ready:
         show_hero(); return
 
+    st.markdown(
+        "<div class='workspace-heading'><div>"
+        "<span class='workspace-eyebrow'>Document workspace</span>"
+        f"<h1>{escape(st.session_state.doc_name)}</h1>"
+        "<p>Ask a question, explore the document, or create a quiz.</p>"
+        "</div><span class='workspace-status'>Ready to explore</span></div>",
+        unsafe_allow_html=True,
+    )
+
     if st.session_state.prompts:
         st.markdown("<p style='color:rgba(99,102,241,0.55);font-size:0.61rem;font-weight:800;text-transform:uppercase;letter-spacing:3px;margin-bottom:10px;'>Suggested</p>", unsafe_allow_html=True)
-        cols = st.columns(3)
+        cols = st.columns(2)
         for i, prompt in enumerate(st.session_state.prompts):
-            with cols[i % 3]:
+            with cols[i % 2]:
                 if st.button(prompt, key=f"sp_{i}", width="stretch"):
                     answer_q(prompt, deps); st.rerun()
         st.markdown("---")
@@ -2520,7 +2488,7 @@ def main():
                     f"<span style='background:{bg};border:1px solid {border};"
                     f"border-radius:7px;padding:5px 12px;font-size:0.73rem;color:{color};"
                     f"margin:3px 3px;display:inline-block;font-weight:600;'>"
-                    f"{'[Active] ' if is_act else ''}{d['name']}</span>"
+                    f"{'[Active] ' if is_act else ''}{escape(d['name'])}</span>"
                 )
             st.markdown(
                 f"<div style='margin:8px 0 14px;line-height:2;'>{''.join(badge_parts)}</div>",
@@ -2609,25 +2577,20 @@ def main():
 
     render_pending(st.session_state.get("pending", {}))
 
-    col_in, col_stop, col_v = st.columns([5, 1, 1])
-    with col_in:
-        question = st.chat_input("Ask anything about your document...")
-        if question:
-            st.session_state.pending = {}
-            answer_q(question, deps)
-            st.rerun()
-    with col_stop:
-        if st.session_state.get("is_processing"):
-            st.markdown("<div class='stop-btn'>", unsafe_allow_html=True)
-            if st.button("Stop", width="stretch", key="global_stop"):
+    controls = st.columns([1, 1, 5])
+    if st.session_state.get("is_processing"):
+        with controls[0]:
+            if st.button("Stop", key="global_stop"):
                 st.session_state.stop_requested = True
                 st.session_state.is_processing = False
-                st.info("Processing stopped.")
                 st.rerun()
-            st.markdown("</div>", unsafe_allow_html=True)
-    with col_v:
-        try: is_https = st.context.headers.get("x-forwarded-proto") == "https"
-        except Exception: is_https = False
+
+    voice_question = None
+    with controls[1]:
+        try:
+            is_https = st.context.headers.get("x-forwarded-proto") == "https"
+        except Exception:
+            is_https = False
         if is_https:
             try:
                 from streamlit_mic_recorder import mic_recorder
@@ -2635,15 +2598,17 @@ def main():
                 if audio and audio.get("bytes"):
                     fn = lazy("agents.voice_agent", "transcribe_audio_file")
                     vr = fn(audio["bytes"])
-                    if vr.get("success"): question = vr.get("text"); st.success(vr.get("text"))
-            except Exception: st.button("🎙", help="Voice unavailable")
-        else:
-            if st.button("🎙", help="Voice requires HTTPS"): st.info("Voice available on Streamlit Cloud.")
+                    if vr.get("success"):
+                        voice_question = vr.get("text")
+            except Exception:
+                st.caption("Voice unavailable")
 
-    if question:
-        st.session_state.pending = {}   # clear old pending NOW
+    question = st.chat_input("Ask anything about your document...")
+    submitted = question or voice_question
+    if submitted:
+        st.session_state.pending = {}
         st.session_state["_regen_done"] = False
-        answer_q(question, deps)
+        answer_q(submitted, deps)
         st.rerun()
 
 if __name__ == "__main__":
