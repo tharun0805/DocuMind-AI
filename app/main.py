@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import concurrent.futures
+import inspect
 import io
 import json
 import re
@@ -299,6 +300,14 @@ def is_quiz_followup(question, chat):
         and chat[-1].get("content", "").startswith("__QUIZ__")
         and question.strip().lower() in {"more difficult", "harder", "make it harder", "harder questions", "another quiz"}
     )
+
+
+def memory_history_text(memory, question):
+    """Read history from sessions created before the memory method gained a query argument."""
+    method = memory.get_history_as_text
+    if "question" in inspect.signature(method).parameters:
+        return method(question)
+    return method()
 
 def llm_call(tpl, vars_, temp=0.3):
     from utils.llm_provider import invoke_with_fallback
@@ -1792,7 +1801,7 @@ def _answer_streaming(question, intent, display_question=None):
     if question.strip().lower() in {"more difficult", "harder", "make it harder"}:
         question = "Give a more technical, challenging explanation of your immediately previous answer. Keep the same topic and use the document's methods and evidence."
     memory = st.session_state.memory
-    history = memory.get_history_as_text(question) if memory else ""
+    history = memory_history_text(memory, question) if memory else ""
     previous = memory.get_history() if memory else []
     query = contextualize_query(visible_question, previous)
     context = retrieve_context(query, document_index=st.session_state.document_index)

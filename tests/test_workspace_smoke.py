@@ -48,6 +48,28 @@ class WorkspaceSmokeTests(unittest.TestCase):
         self.assertTrue(any("A new streamed answer." in msg.get("content", "") for msg in app.session_state.chat))
         self.assertEqual(app.session_state.chat[-2]["content"], "Expand this answer")
 
+        class LegacyMemory:
+            def get_history_as_text(self):
+                return "Human: An earlier question"
+
+            def get_history(self):
+                return []
+
+            def add_human_message(self, _message):
+                pass
+
+            def add_ai_message(self, _message):
+                pass
+
+        app.session_state.memory = LegacyMemory()
+        with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None), \
+             patch("agents.retriever_agent.retrieve_context", return_value="A source passage supporting the answer."), \
+             patch("agents.qa_agent.stream_answer", side_effect=lambda *args, **kwargs: iter(["Prompt", " answer."])):
+            app.button(key="sp_0").click().run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(app.session_state.chat[-2]["content"], "What method is used in the sample?")
+        self.assertEqual(app.session_state.chat[-1]["content"], "Prompt answer.")
+
 
 if __name__ == "__main__":
     unittest.main()
