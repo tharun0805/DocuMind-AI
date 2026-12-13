@@ -16,6 +16,7 @@ class AgentState(TypedDict):
     evidence:     list
     answer_mode:  str
     document_index: object
+    history_messages: list
 
 
 def _intent_node(state: AgentState) -> AgentState:
@@ -31,8 +32,9 @@ def _planner_node(state: AgentState) -> AgentState:
 
 
 def _retriever_node(state: AgentState) -> AgentState:
-    from agents.retriever_agent import retrieve_context
-    state["context"] = retrieve_context(state["question"], document_index=state.get("document_index"))
+    from agents.retriever_agent import contextualize_query, retrieve_context
+    query = contextualize_query(state["question"], state.get("history_messages"))
+    state["context"] = retrieve_context(query, document_index=state.get("document_index"))
     return state
 
 
@@ -125,6 +127,7 @@ def run_workflow(
         question=question, intent="", route="", context="", answer="",
         chat_history=chat_history, file_path=file_path, doc_text=doc_text,
         evidence=[], answer_mode=answer_mode, document_index=document_index,
+        history_messages=memory.get_history() if memory else [],
     )
 
     try:

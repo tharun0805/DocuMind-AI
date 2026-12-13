@@ -3,6 +3,28 @@ from loguru import logger
 from utils.llm_provider import LLMServiceError, invoke_with_fallback
 
 
+def stream_answer(question: str, context: str, chat_history: str = "", answer_mode: str = "detailed"):
+    """Stream a grounded answer for ordinary document questions."""
+    from utils.llm_provider import stream_with_fallback
+
+    style = {
+        "detailed": "Explain clearly with relevant detail.",
+        "quick": "Answer in 2-4 direct sentences.",
+        "bullet": "Use concise bullets with concrete facts.",
+        "beginner": "Use everyday language and explain technical terms.",
+        "executive": "Give key facts and implications briefly.",
+        "table": "Use a markdown table only if the information supports it.",
+    }.get(answer_mode, "Explain clearly with relevant detail.")
+    prompt = (
+        "You are DocuMind AI, a document analyst. Answer using the document excerpts below. "
+        "Use specific facts and connect follow-up questions to the conversation. "
+        "If the excerpts do not support an answer, say so. Do not invent facts. "
+        f"Response style: {style}\n\nDOCUMENT EXCERPTS:\n{context[:10000]}\n\n"
+        f"RECENT CONVERSATION:\n{chat_history[:9000]}\n\nUSER QUESTION: {question}\n\nANSWER:"
+    )
+    yield from stream_with_fallback(prompt, temp=0.2)
+
+
 def generate_answer(
     question: str,
     context: str,

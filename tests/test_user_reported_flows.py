@@ -7,9 +7,11 @@ from unittest.mock import Mock, patch
 from langchain_core.runnables import RunnableLambda
 
 from app.document_state import discard_temp_file, reset_document_state, retained_documents
-from app.prompt_suggestions import suggested_questions
+from app.prompt_suggestions import _parse_questions, suggested_questions, tailored_questions
+from agents.retriever_agent import contextualize_query
+from memory.session_memory import SessionMemory
 from app.quiz_parser import parse_quiz
-from utils.llm_provider import LLMServiceError, invoke_with_fallback
+from utils.llm_provider import LLMServiceError, invoke_with_fallback, stream_with_fallback
 
 
 class DocumentStateTests(unittest.TestCase):
@@ -61,7 +63,41 @@ class QuizParserTests(unittest.TestCase):
         self.assertEqual(len(parse_quiz(raw)), 2)
 
 
+class ConversationTests(unittest.TestCase):
+    def test_followup_retrieval_uses_previous_question(self):
+        history = [{"role": "human", "content": "How does the encryption method protect images?"},
+                   {"role": "assistant", "content": "It uses chaotic mapping."}]
+        self.assertIn("encryption method", contextualize_query("What are its limitations?", history))
+
+    def test_memory_retains_multiple_turns(self):
+        memory = SessionMemory()
+        memory.add_human_message("What is the method?")
+        memory.add_ai_message("Chaotic mapping.")
+        memory.add_human_message("How is it evaluated?")
+        self.assertIn("Chaotic mapping", memory.get_history_as_text())
+
+    def test_tailored_questions_are_distinct_and_specific(self):
+        raw = '["How does chaotic mapping encrypt the image?", "What throughput did the IoT test report?", "Which threat model was used in the security evaluation?", "How do the authors compare latency with the baseline?"]'
+        self.assertEqual(len(_parse_questions(raw)), 4)
+        with patch("utils.llm_provider.invoke_with_fallback", return_value=raw):
+            result = tailored_questions("chaotic mapping and IoT throughput", "security.pdf")
+        self.assertIn("chaotic mapping", result[0])
+        self.assertEqual(len(set(result)), 4)
+
+
 class ProviderFallbackTests(unittest.TestCase):
+    def test_streaming_yields_chunks_and_uses_backup_before_first_token(self):
+        class FakeModel:
+            def __init__(self, chunks):
+                self.chunks = chunks
+
+            def stream(self, _prompt):
+                for chunk in self.chunks:
+                    yield SimpleNamespace(content=chunk)
+
+        with patch("utils.llm_provider._groq_llm", return_value=FakeModel([])), patch("utils.llm_provider._gemini_llm", return_value=FakeModel(["Hello", " world"])):
+            self.assertEqual(list(stream_with_fallback("question")), ["Hello", " world"])
+
     def test_groq_failure_switches_to_gemini(self):
         def fail(_prompt):
             raise RuntimeError("429 rate limit")

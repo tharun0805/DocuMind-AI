@@ -9,6 +9,8 @@ faiss-cpu
 sentence-transformers
 rank-bm25
 pdfplumber
+PyMuPDF>=1.24
+pypdf
 python-docx
 python-pptx
 openpyxl
@@ -26,7 +28,5 @@ streamlit-mic-recorder
 reportlab
 langchain-groq
 plotly
-plotly
 kaleido
 pillow
-langchain-groq

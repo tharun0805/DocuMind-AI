@@ -1,0 +1,31 @@
+# Document chat improvements
+
+## Product patterns reviewed
+
+- [Gemini Notebook chat](https://support.google.com/gemininotebook/answer/16179559) keeps source selection, citations, response length, and private chat history visible as part of the document workflow.
+- [ChatGPT Projects](https://help.openai.com/en/articles/10169521-projects-in-chatgpt) keeps related files and conversations together and lets project context inform later turns.
+- [Adobe Acrobat AI Assistant](https://helpx.adobe.com/acrobat/desktop/use-acrobat-ai/generative-ai-features/ai-get-answers.html) offers suggested and follow-up questions together with source navigation.
+- [Streamlit `st.write_stream`](https://docs.streamlit.io/develop/api-reference/write-magic/st.write_stream) renders a generator incrementally in a chat response.
+
+## Changes in this iteration
+
+1. Suggested questions begin with section-based fallbacks, then a background AI request replaces them with four distinct questions grounded in samples from the start, middle, and end of the document. Upload stays responsive.
+2. Ordinary text document questions and summary actions now stream chunks to the chat. Provider fallback occurs before the first visible chunk.
+3. Short or referential follow-ups search using the prior question as context. Each document retains its own visible chat and memory while the Streamlit session is open.
+4. The workspace shows the filename without letting it dominate the page, plus quick actions, a text preview, and follow-up controls.
+5. PDF dependencies are declared and installed locally; the loader uses the current `pymupdf` import. Cached embedding snapshots are loaded locally when available.
+
+## Current limits
+
+- Conversation memory lives in the current Streamlit browser session. Closing the session clears it; a persistent account or storage layer is a separate feature.
+- Special outputs such as quizzes, exports, structured data queries, and multi-document comparisons still use their existing non-streaming paths.
+- Suggested questions depend on AI provider availability for their best quality. If both providers fail, section-based questions remain available.
+- Evidence is shown from retrieved text, but responses do not yet provide page-level citations into the original PDF.
+
+## Retest
+
+1. Restart the Streamlit process so the new Python code and dependencies load.
+2. Upload two different PDFs. Check that tailored questions replace the initial ones and refer to different concrete concepts.
+3. Ask a question, then use **Show evidence** and **Go deeper**. Verify that the response arrives incrementally and uses the earlier topic.
+4. Switch between documents and verify that each chat reappears with its own history.
+5. Generate a quiz and test exports separately; those paths have not been converted to streaming.

@@ -98,8 +98,49 @@ def _llm_gemini():
     return ChatGoogleGenerativeAI(
         model="models/gemini-2.5-flash",
         google_api_key=get_google_api_key(),
-        temperature=0.3,
     )
+
+
+@st.cache_resource(show_spinner=False)
+def _prompt_executor():
+    return concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="documind-prompts")
+
+
+def _schedule_prompts(document):
+    from app.prompt_suggestions import suggested_questions, tailored_questions
+    document["prompts"] = suggested_questions(document["text"], document["name"])
+    document["prompt_future"] = _prompt_executor().submit(tailored_questions, document["text"], document["name"])
+
+
+def render_suggestions(deps):
+    doc = next((item for item in st.session_state.multi_docs if item["name"] == st.session_state.doc_name), None)
+    if doc:
+        st.session_state.prompts = doc.get("prompts", [])
+    if not st.session_state.prompts:
+        return
+    st.markdown("<div class='section-heading'><span>Explore this document</span><small>Questions based on its content</small></div>", unsafe_allow_html=True)
+    if doc and doc.get("prompt_future"):
+        st.caption("Tailoring these questions to the document…")
+    cols = st.columns(2)
+    for i, prompt in enumerate(st.session_state.prompts):
+        with cols[i % 2]:
+            if st.button(prompt, key=f"sp_{i}", width="stretch"):
+                answer_q(prompt, deps)
+                st.rerun()
+
+
+@st.fragment(run_every="2s")
+def poll_suggestions(deps):
+    doc = next((item for item in st.session_state.multi_docs if item["name"] == st.session_state.doc_name), None)
+    future = doc.get("prompt_future") if doc else None
+    if future and future.done():
+        try:
+            doc["prompts"] = future.result()
+        except Exception as exc:
+            logger.warning(f"Could not tailor suggestions: {exc}")
+        doc["prompt_future"] = None
+        st.rerun()
+    render_suggestions(deps)
 
 
 def get_llm(temp=0.3):
@@ -168,6 +209,9 @@ def _reconcile_uploaded_documents(files, deps):
     from app.document_state import discard_temp_file
     for document in documents:
         if document["name"] not in retained_names:
+            future = document.get("prompt_future")
+            if future:
+                future.cancel()
             st.session_state.fmm.clear_memory(document["name"])
             discard_temp_file(document.get("path", ""))
     st.session_state.multi_docs = retained
@@ -1562,7 +1606,6 @@ def process_doc(f, deps):
         step(55, "Building keyword index...")
         index = _build_indexes(chunks, deps, file_ext)
         step(90, "Almost ready...")
-        prompts = []
 
         step(100, "Done — document ready!")
         st.session_state["_doc_hash"] = file_hash
@@ -1570,6 +1613,10 @@ def process_doc(f, deps):
         status.empty()
 
         # ── Unlock the UI immediately ──────────────────────────────────────────────────
+        for old_doc in st.session_state.multi_docs:
+            if old_doc["name"] == st.session_state.get("doc_name") and old_doc["name"] != f.name:
+                old_doc["chat"] = list(st.session_state.chat)
+                old_doc["quiz_store"] = dict(st.session_state.quiz_store)
         st.session_state.file_path  = tmp_path
         st.session_state.doc_name   = f.name
         st.session_state.doc_text   = text
@@ -1586,14 +1633,15 @@ def process_doc(f, deps):
 
         existing = [d["name"] for d in st.session_state.multi_docs]
         if f.name not in existing:
-            st.session_state.multi_docs.append(
-                {"name": f.name, "path": tmp_path, "text": text, "chunks": chunks, "index": index}
-            )
+            doc = {"name": f.name, "path": tmp_path, "text": text, "chunks": chunks, "index": index, "chat": [], "quiz_store": {}}
+            _schedule_prompts(doc)
+            st.session_state.multi_docs.append(doc)
         else:
             for d in st.session_state.multi_docs:
                 if d["name"] == f.name:
                     discard_temp_file(d.get("path", ""))
-                    d.update({"path": tmp_path, "text": text, "chunks": chunks, "index": index})
+                    d.update({"path": tmp_path, "text": text, "chunks": chunks, "index": index, "chat": [], "quiz_store": {}})
+                    _schedule_prompts(d)
 
         index.start_vector_build()
         return True
@@ -1620,7 +1668,7 @@ def process_multi_parallel(files, deps):
                 discard_temp_file(p)
                 return f.name, None, msg
             text = deps["load_document"](p); chunks = deps["chunk_text"](text)
-            return f.name, {"name": f.name, "path": p, "text": text, "chunks": chunks}, None
+            return f.name, {"name": f.name, "path": p, "text": text, "chunks": chunks, "chat": [], "quiz_store": {}}, None
         except Exception as exc:
             discard_temp_file(p)
             logger.warning(f"Could not process {f.name}: {exc}")
@@ -1636,16 +1684,29 @@ def process_multi_parallel(files, deps):
                 all_docs.append(doc)
     if all_docs:
         prog.progress(70); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Building indexes...</p>", unsafe_allow_html=True)
+        for old_doc in st.session_state.multi_docs:
+            if old_doc["name"] == st.session_state.get("doc_name"):
+                old_doc["chat"] = list(st.session_state.chat)
+                old_doc["quiz_store"] = dict(st.session_state.quiz_store)
         active = all_docs[-1]
         active["index"] = _build_indexes(active["chunks"], deps, os.path.splitext(active["path"])[1])
         existing = [d["name"] for d in st.session_state.multi_docs]
         for doc in all_docs:
-            if doc["name"] not in existing: st.session_state.multi_docs.append(doc)
+            _schedule_prompts(doc)
+            if doc["name"] not in existing:
+                st.session_state.multi_docs.append(doc)
+            else:
+                for i, old in enumerate(st.session_state.multi_docs):
+                    if old["name"] == doc["name"]:
+                        discard_temp_file(old.get("path", ""))
+                        st.session_state.fmm.clear_memory(doc["name"])
+                        st.session_state.multi_docs[i] = doc
+                        break
         prog.progress(90); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Generating prompts...</p>", unsafe_allow_html=True)
         st.session_state.file_path = active["path"]; st.session_state.doc_name = active["name"]
         from app.prompt_suggestions import suggested_questions
         st.session_state.doc_text = active["text"]
-        st.session_state.prompts = suggested_questions(active["text"], active["name"])
+        st.session_state.prompts = active["prompts"]
         st.session_state.document_index = active["index"]
         st.session_state.doc_ready = True; st.session_state.chat = []
         st.session_state.pending = {}; st.session_state.quiz_store = {}
@@ -1656,6 +1717,10 @@ def process_multi_parallel(files, deps):
 
 def switch_document(doc, deps):
     """Switch to the index owned by this document and session."""
+    for old_doc in st.session_state.multi_docs:
+        if old_doc["name"] == st.session_state.get("doc_name"):
+            old_doc["chat"] = list(st.session_state.chat)
+            old_doc["quiz_store"] = dict(st.session_state.quiz_store)
     doc_name  = doc["name"]
     if doc.get("index") is None:
         with st.spinner(f"Switching to {doc_name}..."):
@@ -1670,14 +1735,54 @@ def switch_document(doc, deps):
     st.session_state.doc_text   = doc["text"]
     st.session_state.document_index = doc["index"]
     from app.prompt_suggestions import suggested_questions
-    st.session_state.prompts    = suggested_questions(doc["text"], doc["name"])
+    st.session_state.prompts    = doc.get("prompts") or suggested_questions(doc["text"], doc["name"])
     st.session_state.prompts_pending = False
-    st.session_state.chat       = []
+    st.session_state.chat       = list(doc.get("chat", []))
     st.session_state.pending    = {}
-    st.session_state.quiz_store = {}
+    st.session_state.quiz_store = dict(doc.get("quiz_store", {}))
     st.session_state.memory     = st.session_state.fmm.get_memory(doc["name"])
     doc["index"].start_vector_build()
 
+
+
+def _answer_streaming(question, intent):
+    """Render and save an ordinary document answer while tokens arrive."""
+    from agents.qa_agent import stream_answer
+    from agents.retriever_agent import contextualize_query, retrieve_context
+    from utils.llm_provider import LLMServiceError
+
+    memory = st.session_state.memory
+    history = memory.get_history_as_text() if memory else ""
+    previous = memory.get_history() if memory else []
+    query = contextualize_query(question, previous)
+    context = retrieve_context(query, document_index=st.session_state.document_index)
+    if any(term in question.lower() for term in ("summarize", "summary", "key points", "overview")):
+        from app.prompt_suggestions import document_sample
+        context = document_sample(st.session_state.doc_text, size=10000)
+    if len(context.strip()) < 300:
+        context = st.session_state.doc_text[:10000]
+    st.session_state.chat.append({"role": "human", "content": question})
+    st.session_state.is_processing = True
+    with st.chat_message("user"):
+        st.markdown(question)
+    with st.chat_message("assistant"):
+        succeeded = True
+        try:
+            answer = st.write_stream(stream_answer(question, context, history, st.session_state.answer_mode))
+        except LLMServiceError as exc:
+            succeeded = False
+            answer = str(exc)
+            st.error(answer)
+    st.session_state.is_processing = False
+    answer = str(answer or "").strip()
+    if answer:
+        st.session_state.chat.append({"role": "assistant", "content": answer})
+        if succeeded and memory:
+            memory.add_human_message(question)
+            memory.add_ai_message(answer)
+    st.session_state.last_q = question
+    st.session_state.last_a = answer
+    st.session_state.pending = {"evidence": [], "intent": intent, "question": question, "answer": answer, "ks": uid()}
 
 
 def answer_q(question, deps):
@@ -1692,6 +1797,11 @@ def answer_q(question, deps):
         return
 
     intent = detect_intent(question)
+
+    file_ext_for_stream = os.path.splitext(st.session_state.get("file_path", ""))[1].lower()
+    if file_ext_for_stream not in {".csv", ".xlsx", ".xls"} and not any(intent.values()):
+        _answer_streaming(question, intent)
+        return
 
     # Safety net: N records + structured file → always regen_doc
     _fp  = st.session_state.get("file_path", "")
@@ -1882,6 +1992,9 @@ def answer_q(question, deps):
     }
 
 def run_quick_action(action, deps):
+    if "quiz" not in action.lower() and os.path.splitext(st.session_state.get("file_path", ""))[1].lower() not in {".csv", ".xlsx", ".xls"}:
+        _answer_streaming(action, detect_intent(action))
+        return
     st.session_state.chat.append({"role": "human", "content": action})
     if "quiz" in action.lower():
         with st.spinner("Generating quiz..."):
@@ -2456,21 +2569,30 @@ def main():
 
     st.markdown(
         "<div class='workspace-heading'><div>"
-        "<span class='workspace-eyebrow'>Document workspace</span>"
-        f"<h1>{escape(st.session_state.doc_name)}</h1>"
-        "<p>Ask a question, explore the document, or create a quiz.</p>"
+        "<span class='workspace-eyebrow'>DocuMind workspace</span>"
+        "<h1>Explore your document</h1>"
+        f"<p><span class='workspace-file' title='{escape(st.session_state.doc_name, quote=True)}'>{escape(st.session_state.doc_name)}</span> · "
+        f"{len(st.session_state.doc_text):,} characters indexed</p>"
         "</div><span class='workspace-status'>Ready to explore</span></div>",
         unsafe_allow_html=True,
     )
 
-    if st.session_state.prompts:
-        st.markdown("<p style='color:rgba(99,102,241,0.55);font-size:0.61rem;font-weight:800;text-transform:uppercase;letter-spacing:3px;margin-bottom:10px;'>Suggested</p>", unsafe_allow_html=True)
-        cols = st.columns(2)
-        for i, prompt in enumerate(st.session_state.prompts):
-            with cols[i % 2]:
-                if st.button(prompt, key=f"sp_{i}", width="stretch"):
-                    answer_q(prompt, deps); st.rerun()
-        st.markdown("---")
+    active_doc = next((item for item in st.session_state.multi_docs if item["name"] == st.session_state.doc_name), None)
+    if active_doc and active_doc.get("prompt_future"):
+        poll_suggestions(deps)
+    else:
+        render_suggestions(deps)
+
+    st.markdown("<div class='section-heading'><span>Quick actions</span><small>Or ask anything below</small></div>", unsafe_allow_html=True)
+    action_cols = st.columns(3)
+    for col, label, action in zip(action_cols, ("Summarize", "Create quiz", "Key points"),
+                                  ("Summarize document", "Create a quiz", "Extract the key points")):
+        with col:
+            if st.button(label, width="stretch", key=f"main_action_{label}"):
+                run_quick_action(action, deps)
+                st.rerun()
+    with st.expander("Preview document text", expanded=False):
+        st.text(st.session_state.doc_text[:2500] + ("\n…" if len(st.session_state.doc_text) > 2500 else ""))
 
     if len(st.session_state.multi_docs) > 1:
         with st.expander(f"Multi-Document Panel  -  {len(st.session_state.multi_docs)} documents loaded", expanded=False):
@@ -2576,6 +2698,16 @@ def main():
                         render_tts(content, ks=str(idx))
 
     render_pending(st.session_state.get("pending", {}))
+
+    if st.session_state.chat and st.session_state.chat[-1]["role"] == "assistant":
+        st.caption("Continue the conversation")
+        follow_cols = st.columns(3)
+        for col, label, followup in zip(follow_cols, ("Explain simply", "Show evidence", "Go deeper"),
+                                        ("Explain that simply", "What evidence supports that?", "Tell me more about that")):
+            with col:
+                if st.button(label, key=f"followup_{label}", width="stretch"):
+                    answer_q(followup, deps)
+                    st.rerun()
 
     controls = st.columns([1, 1, 5])
     if st.session_state.get("is_processing"):

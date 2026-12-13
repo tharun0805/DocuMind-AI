@@ -1,5 +1,5 @@
 import os
-import streamlit as st
+from functools import lru_cache
 from dotenv import load_dotenv
 from loguru import logger
  
@@ -31,7 +31,8 @@ def invoke_with_fallback(prompt_template: str, inputs: dict, temp: float = 0.3) 
                 return str(content).strip()
             raise ValueError("empty response")
         except Exception as exc:
-            logger.warning(f"{name} request failed: {type(exc).__name__}: {exc}")
+            log = logger.debug if str(exc) == "empty response" else logger.warning
+            log(f"{name} request failed: {type(exc).__name__}: {exc}")
             failures.append(str(exc).lower())
 
     if any(any(token in error for token in ("401", "403", "invalid api key", "authentication")) for error in failures):
@@ -39,11 +40,44 @@ def invoke_with_fallback(prompt_template: str, inputs: dict, temp: float = 0.3) 
     if any(any(token in error for token in ("429", "quota", "rate limit", "rate_limit", "resource_exhausted")) for error in failures):
         raise LLMServiceError("The AI provider is rate limited or out of quota. Please try later or check your API quotas.")
     raise LLMServiceError("The AI provider could not complete the request. Check your connection and the app logs.")
+
+
+def stream_with_fallback(prompt_text: str, temp: float = 0.2):
+    """Yield provider tokens as they arrive; fall back before the first token."""
+    providers = [("Groq", _groq_llm(temp)), ("Gemini", _gemini_llm(temp))]
+    available = [(name, llm) for name, llm in providers if llm is not None]
+    if not available:
+        raise LLMServiceError("No AI provider is configured. Add a valid Groq or Google API key.")
+    errors = []
+    for name, llm in available:
+        emitted = False
+        try:
+            for chunk in llm.stream(prompt_text):
+                content = chunk.content if hasattr(chunk, "content") else str(chunk)
+                if isinstance(content, list):
+                    content = "".join(str(part.get("text", "")) if isinstance(part, dict) else str(part) for part in content)
+                if content:
+                    emitted = True
+                    yield str(content)
+            if emitted:
+                return
+            raise ValueError("empty response")
+        except Exception as exc:
+            log = logger.debug if str(exc) == "empty response" else logger.warning
+            log(f"{name} streaming request failed: {type(exc).__name__}: {exc}")
+            if emitted:
+                raise LLMServiceError("The AI connection stopped during this answer. Please try again.") from exc
+            errors.append(str(exc).lower())
+    if any(any(token in error for token in ("401", "403", "invalid api key", "authentication")) for error in errors):
+        raise LLMServiceError("The AI provider rejected an API key. Check the keys in your .env file.")
+    if any(any(token in error for token in ("429", "quota", "rate limit", "rate_limit", "resource_exhausted")) for error in errors):
+        raise LLMServiceError("The AI provider is rate limited or out of quota. Please try later or check your API quotas.")
+    raise LLMServiceError("The AI provider could not complete the request. Check your connection and the app logs.")
  
  
 # ── Cached LLM instances ──────────────────────────────────────────
  
-@st.cache_resource(show_spinner=False)
+@lru_cache(maxsize=8)
 def _groq_llm(temperature: float = 0.3):
     key = os.getenv("GROQ_API_KEY", "")
     if not key or key in ["your_groq_key_here", ""]:
@@ -63,7 +97,7 @@ def _groq_llm(temperature: float = 0.3):
         return None
  
  
-@st.cache_resource(show_spinner=False)
+@lru_cache(maxsize=8)
 def _gemini_llm(temperature: float = 0.3):
     key = os.getenv("GOOGLE_API_KEY", "")
     if not key or key == "your_google_api_key_here":
@@ -73,7 +107,6 @@ def _gemini_llm(temperature: float = 0.3):
         llm = ChatGoogleGenerativeAI(
             model="models/gemini-2.5-flash",
             google_api_key=key,
-            temperature=temperature,
         )
         logger.info("[LLM] Gemini 2.5 Flash instance cached")
         return llm

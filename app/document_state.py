@@ -20,6 +20,9 @@ def discard_temp_file(file_path: str) -> None:
 def reset_document_state(state, memory_factory):
     """Forget every result tied to a document when the upload is removed."""
     for document in state.get("multi_docs", []):
+        future = document.get("prompt_future")
+        if future:
+            future.cancel()
         discard_temp_file(document.get("path", ""))
     discard_temp_file(state.get("file_path", ""))
     if state.get("fmm") is not None:

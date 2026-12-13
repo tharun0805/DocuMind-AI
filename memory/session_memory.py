@@ -21,9 +21,9 @@ class SessionMemory:
         if not self.history:
             return ""
         lines = []
-        for msg in self.history[-10:]:
+        for msg in self.history[-12:]:
             role = "Human" if msg["role"] == "human" else "Assistant"
-            content = msg["content"][:400]
+            content = msg["content"][:700]
             lines.append(f"{role}: {content}")
         return "\n".join(lines)
 
