@@ -150,6 +150,43 @@ class ConversationTests(unittest.TestCase):
         self.assertIn("Relevant source passage", state.chat[-1]["sources"][0])
         self.assertIn("A clear answer", memory.get_history_as_text())
 
+    def test_quiz_score_is_available_to_followup_answer(self):
+        from app import main as app_main
+
+        class State(dict):
+            __getattr__ = dict.__getitem__
+            __setattr__ = dict.__setitem__
+
+        quiz = [
+            {"question": "Which method is used?", "answer": "A",
+             "options": [("A", "Chaotic mapping"), ("B", "Random guessing")]},
+            {"question": "What is evaluated?", "answer": "B",
+             "options": [("A", "Latency"), ("B", "Security")]},
+        ]
+        memory = SessionMemory()
+        state = State(memory=memory, chat=[{"role": "assistant", "content": "__QUIZ__q1"}],
+                      quiz_store={"q1": quiz}, quiz_score_q1={1: False, 2: True},
+                      document_index=object(), doc_text="source text", answer_mode="quick",
+                      is_processing=False)
+        observed = {}
+
+        def stream(_question, _context, history, _mode):
+            observed["history"] = history
+            return iter(["Review chaotic mapping first."])
+
+        with patch.object(app_main.st, "session_state", state), \
+             patch.object(app_main.st, "chat_message", return_value=nullcontext()), \
+             patch.object(app_main.st, "markdown"), \
+             patch.object(app_main.st, "write_stream", side_effect=lambda chunks, **_: "".join(chunks)), \
+             patch("agents.qa_agent.stream_answer", side_effect=stream), \
+             patch("agents.retriever_agent.retrieve_context", return_value="Relevant document passage."), \
+             patch.object(app_main, "render_tts"), patch.object(app_main, "render_sources"):
+            app_main._answer_streaming("What should I study based on my quiz score?", {})
+        self.assertIn("1 correct", observed["history"])
+        self.assertTrue(observed["history"].startswith("CURRENT INTERACTIVE QUIZ STATE:"))
+        self.assertIn("Which method is used?", observed["history"])
+        self.assertIn("Chaotic mapping", observed["history"])
+
     def test_tailored_questions_are_distinct_and_specific(self):
         raw = '["How does chaotic mapping encrypt the image?", "What throughput did the IoT test report?", "Which threat model was used in the security evaluation?", "How do the authors compare latency with the baseline?"]'
         self.assertEqual(len(_parse_questions(raw)), 4)

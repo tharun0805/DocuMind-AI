@@ -861,7 +861,7 @@ def render_quiz(quiz, ks):
         "border:1px solid rgba(139,92,246,0.25);border-radius:16px;padding:18px 22px;margin:16px 0 12px;'>"
         "<span style='font-size:0.62rem;font-weight:800;color:rgba(139,92,246,0.9);"
         "text-transform:uppercase;letter-spacing:3px;'>Interactive Quiz</span>"
-        "<p style='color:#64748b;font-size:0.78rem;margin:6px 0 0;'>Select your answer then click Check. No option is pre-selected.</p></div>",
+        "<p style='color:#94a3b8;font-size:0.78rem;margin:6px 0 0;'>Choose an option for each question, then check your answer.</p></div>",
         unsafe_allow_html=True)
     score_key = f"quiz_score_{ks}"
     if score_key not in st.session_state:
@@ -886,7 +886,7 @@ def render_quiz(quiz, ks):
                 index=None
             )
             result_key = f"quiz_result_{i}_{ks}_{qhash}"
-            if st.button(f"Check Q{i}", key=f"quiz_b_{i}_{ks}_{qhash}"):
+            if st.button("Check answer", key=f"quiz_b_{i}_{ks}_{qhash}"):
                 if chosen is None:
                     st.warning("Please select an option before checking.")
                 else:
@@ -915,6 +915,33 @@ def render_quiz(quiz, ks):
             f"<span style='color:#64748b;font-size:0.75rem;margin-left:12px;'>"
             f"{total_answered} of {len(quiz)} answered</span></div>",
             unsafe_allow_html=True)
+
+
+def quiz_context_for_answer(chat, quiz_store, state):
+    """Describe the latest visible quiz and its checked results for chat follow-ups."""
+    marker = next((msg.get("content", "") for msg in reversed(chat)
+                   if msg.get("role") == "assistant" and msg.get("content", "").startswith("__QUIZ__")), "")
+    if not marker:
+        return ""
+    quiz_id = marker.removeprefix("__QUIZ__")
+    quiz = quiz_store.get(quiz_id)
+    if not isinstance(quiz, list) or not quiz:
+        return ""
+    checked = state.get(f"quiz_score_{quiz_id}", {})
+    correct = sum(bool(value) for value in checked.values())
+    lines = [f"Visible quiz: {len(quiz)} questions; {len(checked)} checked; {correct} correct."]
+    for number, item in enumerate(quiz, 1):
+        if number not in checked:
+            continue
+        status = "correct" if checked[number] else "incorrect"
+        line = f"Question {number} ({status}): {item.get('question', '')}"
+        if not checked[number]:
+            answer = item.get("answer", "")
+            option = next((text for letter, text in item.get("options", []) if letter == answer), "")
+            if option:
+                line += f" Correct answer: {option}"
+        lines.append(line)
+    return "\n".join(lines)[:2400]
 
 def show_resources(question, answer):
     tpl = """Generate search topics for: {question}
@@ -1802,6 +1829,11 @@ def _answer_streaming(question, intent, display_question=None):
         question = "Give a more technical, challenging explanation of your immediately previous answer. Keep the same topic and use the document's methods and evidence."
     memory = st.session_state.memory
     history = memory_history_text(memory, question) if memory else ""
+    quiz_context = quiz_context_for_answer(
+        st.session_state.chat, st.session_state.get("quiz_store", {}), st.session_state,
+    )
+    if quiz_context:
+        history = f"CURRENT INTERACTIVE QUIZ STATE:\n{quiz_context}\n\n{history}".strip()
     previous = memory.get_history() if memory else []
     query = contextualize_query(visible_question, previous)
     context = retrieve_context(query, document_index=st.session_state.document_index)
@@ -2554,18 +2586,19 @@ def main():
 
         if st.session_state.doc_ready:
             st.markdown("---")
-            st.markdown(
-                "<span style='font-size:0.62rem;font-weight:700;color:rgba(99,102,241,0.6);"
-                "text-transform:uppercase;letter-spacing:2px;'>Response Length</span>",
-                unsafe_allow_html=True,
-            )
-            mode = st.selectbox(
-                "Response Length",
+            st.selectbox(
+                "Answer style",
                 ["detailed", "quick", "bullet", "executive", "beginner"],
                 index=["detailed", "quick", "bullet", "executive", "beginner"].index(
                     st.session_state.answer_mode if st.session_state.answer_mode in ["detailed", "quick", "bullet", "executive", "beginner"] else "detailed"
                 ),
-                label_visibility="collapsed",
+                format_func=lambda value: {
+                    "detailed": "Detailed explanation",
+                    "quick": "Brief answer",
+                    "bullet": "Key points",
+                    "executive": "Executive summary",
+                    "beginner": "Plain language",
+                }[value],
                 key="answer_mode",
             )
             st.markdown("---")
@@ -2630,9 +2663,11 @@ def main():
             if st.button(label, width="stretch", key=f"main_action_{label}"):
                 st.session_state.queued_question = {"question": action, "display": action}
                 st.rerun()
-    with st.expander("Preview document text", expanded=False):
-        st.text_area("Extracted text preview", st.session_state.doc_text[:3500],
-                     height=190, disabled=True, label_visibility="collapsed")
+    if st.session_state.chat:
+        st.markdown(
+            '<a class="jump-latest" href="#latest-conversation" aria-label="Jump to latest message">'
+            '↓ Latest message</a>', unsafe_allow_html=True,
+        )
 
     if len(st.session_state.multi_docs) > 1:
         with st.expander(f"Multi-Document Panel  -  {len(st.session_state.multi_docs)} documents loaded", expanded=False):
@@ -2753,6 +2788,7 @@ def main():
             st.rerun()
 
     render_pending(st.session_state.get("pending", {}))
+    st.markdown('<div id="latest-conversation"></div>', unsafe_allow_html=True)
 
     st.caption("Use the microphone in the message box to ask by voice. Recording is transcribed by Groq or Google.")
     submission = st.chat_input("Ask a question about this document", accept_audio=True, key="document_chat_input")

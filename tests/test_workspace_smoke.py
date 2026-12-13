@@ -38,6 +38,9 @@ class WorkspaceSmokeTests(unittest.TestCase):
             app.run()
         self.assertEqual(len(app.exception), 0)
         self.assertTrue(app.chat_input)
+        self.assertEqual(app.selectbox[0].label, "Answer style")
+        self.assertFalse(any("Preview document text" in item.value for item in app.markdown))
+        self.assertTrue(any("jump-latest" in item.value for item in app.markdown))
         self.assertTrue(any("A document-grounded answer." in item.value for item in app.markdown))
         with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None), \
              patch("agents.retriever_agent.retrieve_context", return_value="A source passage supporting the answer."), \

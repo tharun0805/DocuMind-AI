@@ -82,11 +82,21 @@ div[class*="st-key-sp_"] button p { white-space: normal !important; overflow: vi
 .source-passage { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 190px; overflow-y: auto;
     color: #c6d2e9; background: #0b1425; border-left: 3px solid #6972ea;
     padding: .8rem 1rem; border-radius: 5px; font-size: .86rem; line-height: 1.55; }
+.jump-latest {
+    position: fixed; right: 2rem; bottom: 7.1rem; z-index: 1000;
+    display: inline-flex; align-items: center; padding: .58rem .85rem;
+    background: #273858; color: #eef3ff !important; border: 1px solid #58719a;
+    border-radius: 999px; box-shadow: 0 8px 24px rgba(0, 0, 0, .32);
+    font-size: .79rem; font-weight: 650; text-decoration: none !important;
+}
+.jump-latest:hover { background: #354b73; border-color: #88a4d0; }
+#latest-conversation { scroll-margin-bottom: 7rem; }
 div[data-testid="stExpander"] { background: #101a2c !important; border-color: #2d3a52 !important; }
 section[data-testid="stSidebar"] .doc-name { color: #dbeafe !important; }
 section[data-testid="stSidebar"] .doc-size,
 section[data-testid="stSidebar"] .mc-l { color: #94a3b8 !important; }
 @media (max-width: 800px) {
+    .jump-latest { right: 1rem; bottom: 6.5rem; }
     div[data-testid="stMainBlockContainer"] { padding: 1.2rem .8rem 5rem !important; }
     .workspace-heading { display: block; padding: 1.2rem; }
     .workspace-status { display: inline-block; margin-top: .9rem; }
