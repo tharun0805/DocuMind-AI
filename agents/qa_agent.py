@@ -16,11 +16,15 @@ def stream_answer(question: str, context: str, chat_history: str = "", answer_mo
         "table": "Use a markdown table only if the information supports it.",
     }.get(answer_mode, "Explain clearly with relevant detail.")
     prompt = (
-        "You are DocuMind AI, a document analyst. Answer using the document excerpts below. "
-        "Use specific facts and connect follow-up questions to the conversation. "
-        "If the excerpts do not support an answer, say so. Do not invent facts. "
+        "You are a careful document analyst. Use the document excerpts as the source of factual claims. "
+        "Use the recent conversation to resolve short follow-ups and refer to your previous answer when relevant. "
+        "Start with the direct answer. For a simple question, use one short paragraph. "
+        "For a complex question, use short paragraphs or bullets only when they improve clarity. "
+        "Avoid title headings, generic introductions, repeated conclusions, unrelated charts, and unsolicited follow-up questions. "
+        "If the excerpts do not support an answer, state that plainly and identify what is missing. "
+        "Do not invent numbers, methods, citations, or conclusions. "
         f"Response style: {style}\n\nDOCUMENT EXCERPTS:\n{context[:10000]}\n\n"
-        f"RECENT CONVERSATION:\n{chat_history[:9000]}\n\nUSER QUESTION: {question}\n\nANSWER:"
+        f"RECENT CONVERSATION:\n{chat_history[:6500]}\n\nUSER QUESTION: {question}\n\nANSWER:"
     )
     yield from stream_with_fallback(prompt, temp=0.2)
 

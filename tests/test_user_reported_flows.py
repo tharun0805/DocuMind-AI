@@ -1,5 +1,7 @@
 import unittest
 import tempfile
+import os
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -64,6 +66,25 @@ class QuizParserTests(unittest.TestCase):
 
 
 class ConversationTests(unittest.TestCase):
+    def test_voice_recording_uses_configured_transcription_provider(self):
+        from agents.voice_agent import transcribe_audio_file
+
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}), patch("groq.Groq") as client:
+            client.return_value.audio.transcriptions.create.return_value = SimpleNamespace(text="What does ECC mean?")
+            result = transcribe_audio_file(b"wav-audio")
+        self.assertEqual(result["text"], "What does ECC mean?")
+
+    def test_cryptography_question_does_not_generate_a_chart(self):
+        from app.main import detect_intent, is_quiz_followup
+
+        self.assertFalse(detect_intent("How is this related to cryptography?")["chart"])
+        self.assertTrue(detect_intent("Create a chart of the reported results")["chart"])
+        self.assertFalse(detect_intent("What did the paper say about presentation quality?")["pptx"])
+        self.assertFalse(detect_intent("What were the exam results?")["quiz"])
+        self.assertFalse(detect_intent("Tell me more information about ECC")["resources"])
+        self.assertTrue(is_quiz_followup("more difficult", [{"role": "assistant", "content": "__QUIZ__123"}]))
+        self.assertFalse(is_quiz_followup("more difficult", [{"role": "assistant", "content": "An explanation"}]))
+
     def test_followup_retrieval_uses_previous_question(self):
         history = [{"role": "human", "content": "How does the encryption method protect images?"},
                    {"role": "assistant", "content": "It uses chaotic mapping."}]
@@ -75,6 +96,59 @@ class ConversationTests(unittest.TestCase):
         memory.add_ai_message("Chaotic mapping.")
         memory.add_human_message("How is it evaluated?")
         self.assertIn("Chaotic mapping", memory.get_history_as_text())
+
+    def test_relevant_older_turn_is_kept_with_recent_context(self):
+        memory = SessionMemory()
+        memory.add_human_message("How does ECC protect the key exchange?")
+        memory.add_ai_message("The paper uses error correction to recover the shared key.")
+        for i in range(6):
+            memory.add_human_message(f"Unrelated question {i}")
+            memory.add_ai_message("Another answer")
+        self.assertIn("ECC protect", memory.get_history_as_text("What ECC method was used?"))
+        self.assertIn("error correction to recover", memory.get_history_as_text("What ECC method was used?"))
+
+    def test_switching_documents_restores_each_chat(self):
+        from app import main as app_main
+        from memory.file_memory_manager import FileMemoryManager
+
+        class State(dict):
+            __getattr__ = dict.__getitem__
+            __setattr__ = dict.__setitem__
+
+        first = {"name": "one.pdf", "path": "one.pdf", "text": "one", "index": Mock(),
+                 "chat": [{"role": "human", "content": "First document question"}], "quiz_store": {}}
+        second = {"name": "two.pdf", "path": "two.pdf", "text": "two", "index": Mock(),
+                  "chat": [], "quiz_store": {}}
+        state = State(doc_name="one.pdf", chat=first["chat"], quiz_store={},
+                      multi_docs=[first, second], fmm=FileMemoryManager())
+        with patch.object(app_main.st, "session_state", state):
+            app_main.switch_document(second, {})
+            state.chat.append({"role": "human", "content": "Second document question"})
+            app_main.switch_document(first, {})
+        self.assertEqual(state.chat[0]["content"], "First document question")
+        self.assertEqual(second["chat"][0]["content"], "Second document question")
+
+    def test_streamed_answer_is_saved_with_its_source_and_memory(self):
+        from app import main as app_main
+
+        class State(dict):
+            __getattr__ = dict.__getitem__
+            __setattr__ = dict.__setitem__
+
+        memory = SessionMemory()
+        state = State(memory=memory, chat=[], document_index=object(), doc_text="source text",
+                      answer_mode="quick", is_processing=False)
+        with patch.object(app_main.st, "session_state", state), \
+             patch.object(app_main.st, "chat_message", return_value=nullcontext()), \
+             patch.object(app_main.st, "markdown"), \
+             patch.object(app_main.st, "write_stream", side_effect=lambda stream, **_: "".join(stream)), \
+             patch("agents.qa_agent.stream_answer", return_value=iter(["A clear", " answer."])), \
+             patch("agents.retriever_agent.retrieve_context", return_value="Relevant source passage " * 20), \
+             patch.object(app_main, "render_tts"), patch.object(app_main, "render_sources"):
+            app_main._answer_streaming("What is the method?", {"chart": False})
+        self.assertEqual(state.chat[-1]["content"], "A clear answer.")
+        self.assertIn("Relevant source passage", state.chat[-1]["sources"][0])
+        self.assertIn("A clear answer", memory.get_history_as_text())
 
     def test_tailored_questions_are_distinct_and_specific(self):
         raw = '["How does chaotic mapping encrypt the image?", "What throughput did the IoT test report?", "Which threat model was used in the security evaluation?", "How do the authors compare latency with the baseline?"]'

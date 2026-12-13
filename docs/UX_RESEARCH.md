@@ -5,6 +5,7 @@
 - [Gemini Notebook chat](https://support.google.com/gemininotebook/answer/16179559) keeps source selection, citations, response length, and private chat history visible as part of the document workflow.
 - [ChatGPT Projects](https://help.openai.com/en/articles/10169521-projects-in-chatgpt) keeps related files and conversations together and lets project context inform later turns.
 - [Adobe Acrobat AI Assistant](https://helpx.adobe.com/acrobat/desktop/use-acrobat-ai/generative-ai-features/ai-get-answers.html) offers suggested and follow-up questions together with source navigation.
+- [Acrobat AI Assistant on mobile](https://helpx.adobe.com/acrobat/mobile/acrobat-ai/ask-questions.html) puts voice questions in the same document conversation.
 - [Streamlit `st.write_stream`](https://docs.streamlit.io/develop/api-reference/write-magic/st.write_stream) renders a generator incrementally in a chat response.
 
 ## Changes in this iteration
@@ -21,6 +22,16 @@
 - Special outputs such as quizzes, exports, structured data queries, and multi-document comparisons still use their existing non-streaming paths.
 - Suggested questions depend on AI provider availability for their best quality. If both providers fail, section-based questions remain available.
 - Evidence is shown from retrieved text, but responses do not yet provide page-level citations into the original PDF.
+
+## Follow-up repair after hands-on testing
+
+The earlier interface still reran immediately after a streamed reply, which could make the answer appear all at once and move the page during generation. Questions now enter a single chat queue and normal answers stream without a final page rerun. Suggested questions stay hidden until the background generation completes, so they appear once and remain stable.
+
+The prior intent check matched `graph` inside `cryptography`, creating unrelated charts. Chart generation now requires an explicit request for a chart or plot. Source passages are attached to each answer, while **Expand this answer** refers to the exact question that produced the answer. Quiz requests such as **more difficult** generate a harder quiz when a quiz is the previous result.
+
+The chat input now includes a microphone button on localhost, and every answer has its own **Listen to answer** control. Document chats and quizzes use the document's state directly, so switching documents and reprocessing an unchanged file keeps the conversation. The extracted text preview is scrollable, and the chat and buttons have a quieter layout.
+
+Voice recordings are sent to the configured [Groq transcription service](https://console.groq.com/docs/speech-to-text) when a Groq key is present, with the existing Google speech recognition path as a fallback. The recording is used to turn the voice question into chat text.
 
 ## Retest
 

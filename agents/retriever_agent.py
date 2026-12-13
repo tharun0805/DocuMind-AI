@@ -9,7 +9,10 @@ def contextualize_query(question: str, history: list[dict] | None = None) -> str
     referential = referential or any(phrase in question.lower() for phrase in ("what about", "tell me more", "elaborate", "why is that", "how so"))
     if not (referential or len(words) <= 4):
         return question
-    previous = next((m["content"] for m in reversed(history) if m.get("role") == "human" and m.get("content")), "")
+    vague = {"more difficult", "go deeper", "tell me more", "explain more", "show evidence", "explain simply"}
+    previous = next((m["content"] for m in reversed(history)
+                     if m.get("role") == "human" and m.get("content")
+                     and m["content"].strip().lower() not in vague), "")
     return f"{previous}\nFollow-up: {question}" if previous else question
 
 

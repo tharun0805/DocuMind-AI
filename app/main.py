@@ -116,16 +116,17 @@ def render_suggestions(deps):
     doc = next((item for item in st.session_state.multi_docs if item["name"] == st.session_state.doc_name), None)
     if doc:
         st.session_state.prompts = doc.get("prompts", [])
-    if not st.session_state.prompts:
-        return
     st.markdown("<div class='section-heading'><span>Explore this document</span><small>Questions based on its content</small></div>", unsafe_allow_html=True)
     if doc and doc.get("prompt_future"):
-        st.caption("Tailoring these questions to the document…")
+        st.caption("Preparing questions tailored to this document…")
+        return
+    if not st.session_state.prompts:
+        return
     cols = st.columns(2)
     for i, prompt in enumerate(st.session_state.prompts):
         with cols[i % 2]:
             if st.button(prompt, key=f"sp_{i}", width="stretch"):
-                answer_q(prompt, deps)
+                st.session_state.queued_question = {"question": prompt, "display": prompt}
                 st.rerun()
 
 
@@ -133,7 +134,7 @@ def render_suggestions(deps):
 def poll_suggestions(deps):
     doc = next((item for item in st.session_state.multi_docs if item["name"] == st.session_state.doc_name), None)
     future = doc.get("prompt_future") if doc else None
-    if future and future.done():
+    if future and future.done() and not st.session_state.get("is_processing"):
         try:
             doc["prompts"] = future.result()
         except Exception as exc:
@@ -185,6 +186,7 @@ def init(deps):
         "startup_results": {},
         "prompts_pending": False,
         "prompts":         [],
+        "queued_question": None,
     }
     for k, v in simple.items():
         if k not in st.session_state:
@@ -243,8 +245,7 @@ def detect_intent(q):
 
     action_toks = {
         "generate", "create", "make", "prepare", "build",
-        "provide", "give", "get", "export", "produce",
-        "download", "show",
+        "export", "produce", "download",
     }
     doc_toks = {
         "document", "doc", "docx", "pdf", "file", "report", "sheet",
@@ -256,34 +257,28 @@ def detect_intent(q):
     ))
 
     return {
-        "chart": any(w in ql for w in [
-            "chart", "graph", "plot", "bar chart", "pie chart", "line graph",
-            "visualize", "histogram", "draw a", "show graph", "show chart",
-            "bar graph", "scatter", "visual",
-        ]),
-        "quiz": any(w in ql for w in [
-            "quiz", "test me", "mcq", "multiple choice", "exam", "question me",
-            "conduct a quiz", "give me a quiz",
-        ]),
-        "excel": (
-            "excel" in toks
-            or "xlsx" in toks
-            or "generate excel" in ql
-            or "export excel" in ql
-            or "spreadsheet file" in ql
+        "chart": bool(_re.search(
+            r"\b(?:create|generate|draw|make|show|build|visuali[sz]e)\b.{0,50}\b(?:chart|graph|plot|histogram|scatterplot)\b"
+            r"|\bplot\s+(?:the|a|this|these|data|values|results)\b",
+            ql,
+        )),
+        "quiz": bool(
+            (toks & action_toks and toks & {"quiz", "mcq"})
+            or ql.strip() in {"quiz", "quiz me", "test me", "another quiz"}
+            or bool(_re.search(r"\b(?:test me|give me a quiz|show me a quiz|conduct a quiz)\b", ql))
         ),
-        "pptx": any(w in ql for w in [
-            "powerpoint", "pptx", "presentation", "make slides", "create slides",
-        ]),
+        "excel": bool(toks & action_toks and toks & {"excel", "xlsx", "spreadsheet"}),
+        "pptx": bool(toks & action_toks and toks & {"powerpoint", "pptx", "presentation", "slides"}),
         "export_doc": any(w in ql for w in [
             "export as", "save as", "generate pdf", "create pdf", "export pdf",
             "generate docx", "create docx", "export doc", "generate csv",
             "download as",
         ]),
-        "resources": any(w in ql for w in [
-            "resources", "youtube links", "learn more", "reference links",
-            "study material", "more information", "show resources",
-        ]),
+        "resources": bool(_re.search(
+            r"\b(?:find|show|give|provide|list)\b.{0,40}\b(?:resources|references|links|videos|study material)\b"
+            r"|\b(?:youtube links|reference links|study material)\b",
+            ql,
+        )),
         "regen_doc": (
             wants_doc
             or (has_n_records and bool(toks & action_toks))
@@ -296,6 +291,14 @@ def detect_intent(q):
             ])
         ),
     }
+
+
+def is_quiz_followup(question, chat):
+    return bool(
+        chat and chat[-1].get("role") == "assistant"
+        and chat[-1].get("content", "").startswith("__QUIZ__")
+        and question.strip().lower() in {"more difficult", "harder", "make it harder", "harder questions", "another quiz"}
+    )
 
 def llm_call(tpl, vars_, temp=0.3):
     from utils.llm_provider import invoke_with_fallback
@@ -740,7 +743,7 @@ Rules:
 
 
 
-def gen_quiz(doc_text):
+def gen_quiz(doc_text, difficulty="standard"):
     """
     Generate 5 MCQ questions that test real understanding of the document.
     Samples full document. Options shuffled so correct answer is never always A.
@@ -760,6 +763,9 @@ def gen_quiz(doc_text):
     sampled = "\n\n---\n\n".join(s.strip() for s in sections if s.strip())
 
     tpl = """You are creating a quiz to test whether someone has carefully read this document.
+
+Difficulty: {difficulty}
+For advanced difficulty, emphasize reasoning across sections and plausible distractors.
 
 Document content (sampled from throughout):
 {text}
@@ -789,7 +795,7 @@ WRONG3: [plausible but incorrect option]
 5 questions:"""
 
     try:
-        raw = llm_call(tpl, {"text": sampled}, temp=0.3)
+        raw = llm_call(tpl, {"text": sampled, "difficulty": difficulty}, temp=0.3)
         from app.quiz_parser import parse_quiz
         return parse_quiz(raw)
 
@@ -1451,20 +1457,33 @@ def gen_pptx(content, title="DocuMind AI"):
 
 
 def render_tts(text, ks=""):
-    clean = (text[:500].replace("\\","").replace("`","").replace('"',"")
-             .replace("'","").replace("\n"," ").replace("\r","")
-             .replace("<","").replace(">","").replace("&","and"))
-    fp, fs = f"play_{ks}", f"stop_{ks}"
+    spoken = re.sub(r"[`*_#]", "", text[:5000])
+    spoken = re.sub(r"\s+", " ", spoken).strip()
+    payload = json.dumps(spoken).replace("<", "\\u003c").replace(">", "\\u003e")
     st.iframe(
-        f"<script>\nfunction {fp}(){{\n  window.speechSynthesis.cancel();\n"
-        f"  var u=new SpeechSynthesisUtterance('{clean}');\n"
-        f"  u.rate=0.92;u.pitch=1.0;u.volume=1.0;\n  window.speechSynthesis.speak(u);\n}}\n"
-        f"function {fs}(){{window.speechSynthesis.cancel();}}\n</script>\n"
-        f"<div style='display:flex;gap:8px;margin-top:8px;'>"
-        f"<button onclick='{fp}()' style='background:rgba(99,102,241,0.12);border:1px solid rgba(99,102,241,0.28);border-radius:8px;color:#a5b4fc;padding:5px 14px;font-size:0.71rem;cursor:pointer;font-weight:600;font-family:system-ui,sans-serif;'>Read Aloud</button>"
-        f"<button onclick='{fs}()' style='background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.2);border-radius:8px;color:#fca5a5;padding:5px 14px;font-size:0.71rem;cursor:pointer;font-weight:600;font-family:system-ui,sans-serif;'>Stop</button>"
-        f"</div>",
-        height=50)
+        "<style>body{margin:0;background:transparent;font:13px system-ui;color:#b9c8e2}"
+        "button{background:#1c2942;color:#dce7ff;border:1px solid #354669;border-radius:8px;"
+        "padding:6px 12px;margin-right:7px;cursor:pointer}button:hover{background:#273b60}</style>"
+        f"<button id='listen'>Listen to answer</button><button id='stop'>Stop audio</button>"
+        f"<script>const content={payload};"
+        "document.getElementById('listen').onclick=()=>{speechSynthesis.cancel();"
+        "const utterance=new SpeechSynthesisUtterance(content);utterance.rate=1;speechSynthesis.speak(utterance)};"
+        "document.getElementById('stop').onclick=()=>speechSynthesis.cancel();</script>",
+        height=42,
+        alt="Listen to or stop playback of this answer",
+    )
+
+
+def render_sources(chunks):
+    if not chunks:
+        return
+    with st.expander(f"Source passages ({len(chunks)})", expanded=False):
+        for i, chunk in enumerate(chunks, 1):
+            st.caption(f"Passage {i}")
+            st.markdown(
+                f"<div class='source-passage'>{escape(chunk[:850])}</div>",
+                unsafe_allow_html=True,
+            )
 
 
 
@@ -1615,8 +1634,8 @@ def process_doc(f, deps):
         # ── Unlock the UI immediately ──────────────────────────────────────────────────
         for old_doc in st.session_state.multi_docs:
             if old_doc["name"] == st.session_state.get("doc_name") and old_doc["name"] != f.name:
-                old_doc["chat"] = list(st.session_state.chat)
-                old_doc["quiz_store"] = dict(st.session_state.quiz_store)
+                old_doc["chat"] = st.session_state.chat
+                old_doc["quiz_store"] = st.session_state.quiz_store
         st.session_state.file_path  = tmp_path
         st.session_state.doc_name   = f.name
         st.session_state.doc_text   = text
@@ -1633,15 +1652,21 @@ def process_doc(f, deps):
 
         existing = [d["name"] for d in st.session_state.multi_docs]
         if f.name not in existing:
-            doc = {"name": f.name, "path": tmp_path, "text": text, "chunks": chunks, "index": index, "chat": [], "quiz_store": {}}
+            doc = {"name": f.name, "path": tmp_path, "text": text, "chunks": chunks, "index": index,
+                   "hash": file_hash, "chat": [], "quiz_store": {}}
             _schedule_prompts(doc)
             st.session_state.multi_docs.append(doc)
         else:
             for d in st.session_state.multi_docs:
                 if d["name"] == f.name:
                     discard_temp_file(d.get("path", ""))
-                    d.update({"path": tmp_path, "text": text, "chunks": chunks, "index": index, "chat": [], "quiz_store": {}})
+                    d.update({"path": tmp_path, "text": text, "chunks": chunks, "index": index,
+                              "hash": file_hash, "chat": [], "quiz_store": {}})
                     _schedule_prompts(d)
+
+        active_doc = next(d for d in st.session_state.multi_docs if d["name"] == f.name)
+        st.session_state.chat = active_doc["chat"]
+        st.session_state.quiz_store = active_doc["quiz_store"]
 
         index.start_vector_build()
         return True
@@ -1654,21 +1679,29 @@ def process_doc(f, deps):
 
 def process_multi_parallel(files, deps):
     import tempfile
+    import hashlib
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from app.document_state import discard_temp_file
     prog = st.progress(0); status = st.empty(); total = len(files); done = 0; all_docs = []
+    existing_docs = {d["name"]: d for d in st.session_state.multi_docs}
     def proc_one(f):
         p = ""
         try:
+            raw = f.getvalue()
+            file_hash = hashlib.sha256(raw).hexdigest()
+            old = existing_docs.get(f.name)
+            if old and old.get("hash") == file_hash:
+                return f.name, old, None
             suffix = "." + f.name.split(".")[-1]
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                tmp.write(f.getvalue()); p = tmp.name
+                tmp.write(raw); p = tmp.name
             ok, msg = deps["validate_file"](p)
             if not ok:
                 discard_temp_file(p)
                 return f.name, None, msg
             text = deps["load_document"](p); chunks = deps["chunk_text"](text)
-            return f.name, {"name": f.name, "path": p, "text": text, "chunks": chunks, "chat": [], "quiz_store": {}}, None
+            return f.name, {"name": f.name, "path": p, "text": text, "chunks": chunks,
+                            "hash": file_hash, "chat": [], "quiz_store": {}}, None
         except Exception as exc:
             discard_temp_file(p)
             logger.warning(f"Could not process {f.name}: {exc}")
@@ -1686,18 +1719,22 @@ def process_multi_parallel(files, deps):
         prog.progress(70); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Building indexes...</p>", unsafe_allow_html=True)
         for old_doc in st.session_state.multi_docs:
             if old_doc["name"] == st.session_state.get("doc_name"):
-                old_doc["chat"] = list(st.session_state.chat)
-                old_doc["quiz_store"] = dict(st.session_state.quiz_store)
-        active = all_docs[-1]
-        active["index"] = _build_indexes(active["chunks"], deps, os.path.splitext(active["path"])[1])
+                old_doc["chat"] = st.session_state.chat
+                old_doc["quiz_store"] = st.session_state.quiz_store
+        active = next((d for d in all_docs if d["name"] == st.session_state.get("doc_name")), all_docs[0])
+        if active.get("index") is None:
+            active["index"] = _build_indexes(active["chunks"], deps, os.path.splitext(active["path"])[1])
         existing = [d["name"] for d in st.session_state.multi_docs]
         for doc in all_docs:
-            _schedule_prompts(doc)
+            if not doc.get("prompts"):
+                _schedule_prompts(doc)
             if doc["name"] not in existing:
                 st.session_state.multi_docs.append(doc)
             else:
                 for i, old in enumerate(st.session_state.multi_docs):
                     if old["name"] == doc["name"]:
+                        if old is doc:
+                            break
                         discard_temp_file(old.get("path", ""))
                         st.session_state.fmm.clear_memory(doc["name"])
                         st.session_state.multi_docs[i] = doc
@@ -1708,8 +1745,8 @@ def process_multi_parallel(files, deps):
         st.session_state.doc_text = active["text"]
         st.session_state.prompts = active["prompts"]
         st.session_state.document_index = active["index"]
-        st.session_state.doc_ready = True; st.session_state.chat = []
-        st.session_state.pending = {}; st.session_state.quiz_store = {}
+        st.session_state.doc_ready = True; st.session_state.chat = active["chat"]
+        st.session_state.pending = {}; st.session_state.quiz_store = active["quiz_store"]
         st.session_state.memory = st.session_state.fmm.get_memory(active["name"])
         active["index"].start_vector_build()
     prog.progress(100); prog.empty(); status.empty()
@@ -1719,8 +1756,8 @@ def switch_document(doc, deps):
     """Switch to the index owned by this document and session."""
     for old_doc in st.session_state.multi_docs:
         if old_doc["name"] == st.session_state.get("doc_name"):
-            old_doc["chat"] = list(st.session_state.chat)
-            old_doc["quiz_store"] = dict(st.session_state.quiz_store)
+            old_doc["chat"] = st.session_state.chat
+            old_doc["quiz_store"] = st.session_state.quiz_store
     doc_name  = doc["name"]
     if doc.get("index") is None:
         with st.spinner(f"Switching to {doc_name}..."):
@@ -1737,71 +1774,98 @@ def switch_document(doc, deps):
     from app.prompt_suggestions import suggested_questions
     st.session_state.prompts    = doc.get("prompts") or suggested_questions(doc["text"], doc["name"])
     st.session_state.prompts_pending = False
-    st.session_state.chat       = list(doc.get("chat", []))
+    st.session_state.chat       = doc.setdefault("chat", [])
     st.session_state.pending    = {}
-    st.session_state.quiz_store = dict(doc.get("quiz_store", {}))
+    st.session_state.quiz_store = doc.setdefault("quiz_store", {})
     st.session_state.memory     = st.session_state.fmm.get_memory(doc["name"])
     doc["index"].start_vector_build()
 
 
 
-def _answer_streaming(question, intent):
+def _answer_streaming(question, intent, display_question=None):
     """Render and save an ordinary document answer while tokens arrive."""
     from agents.qa_agent import stream_answer
     from agents.retriever_agent import contextualize_query, retrieve_context
     from utils.llm_provider import LLMServiceError
 
+    visible_question = display_question or question
+    if question.strip().lower() in {"more difficult", "harder", "make it harder"}:
+        question = "Give a more technical, challenging explanation of your immediately previous answer. Keep the same topic and use the document's methods and evidence."
     memory = st.session_state.memory
-    history = memory.get_history_as_text() if memory else ""
+    history = memory.get_history_as_text(question) if memory else ""
     previous = memory.get_history() if memory else []
-    query = contextualize_query(question, previous)
+    query = contextualize_query(visible_question, previous)
     context = retrieve_context(query, document_index=st.session_state.document_index)
     if any(term in question.lower() for term in ("summarize", "summary", "key points", "overview")):
         from app.prompt_suggestions import document_sample
         context = document_sample(st.session_state.doc_text, size=10000)
-    if len(context.strip()) < 300:
+    if not context.strip():
         context = st.session_state.doc_text[:10000]
-    st.session_state.chat.append({"role": "human", "content": question})
+    if "[MIDDLE]" in context and "[END]" in context:
+        source_chunks = [part.strip() for part in re.split(r"\[(?:MIDDLE|END)\]", context) if part.strip()]
+    else:
+        source_chunks = [chunk.strip() for chunk in context.split("\n\n---\n\n") if chunk.strip()][:3]
+    st.session_state.chat.append({"role": "human", "content": visible_question})
     st.session_state.is_processing = True
     with st.chat_message("user"):
-        st.markdown(question)
-    with st.chat_message("assistant"):
+        st.markdown(visible_question)
+    assistant_box = st.chat_message("assistant")
+    with assistant_box:
         succeeded = True
         try:
-            answer = st.write_stream(stream_answer(question, context, history, st.session_state.answer_mode))
+            answer = st.write_stream(stream_answer(question, context, history, st.session_state.answer_mode), cursor="▌")
         except LLMServiceError as exc:
             succeeded = False
             answer = str(exc)
             st.error(answer)
+        except Exception as exc:
+            succeeded = False
+            logger.error(f"Streaming answer failed: {type(exc).__name__}: {exc}")
+            answer = "The answer was interrupted. Please try again."
+            st.error(answer)
     st.session_state.is_processing = False
     answer = str(answer or "").strip()
     if answer:
-        st.session_state.chat.append({"role": "assistant", "content": answer})
+        st.session_state.chat.append({"role": "assistant", "content": answer, "question": question,
+                                      "sources": source_chunks if succeeded else [], "error": not succeeded})
         if succeeded and memory:
             memory.add_human_message(question)
             memory.add_ai_message(answer)
+        if succeeded:
+            with assistant_box:
+                render_tts(answer, ks=f"current_{len(st.session_state.chat)}")
+                render_sources(source_chunks)
+                if st.button("Expand this answer", key=f"expand_answer_{len(st.session_state.chat) - 1}"):
+                    st.session_state.queued_question = {
+                        "question": f"Expand your answer to this earlier question: {question}. Add relevant details from the document, and avoid repeating the same explanation.",
+                        "display": "Expand this answer",
+                    }
+                    st.rerun()
     st.session_state.last_q = question
     st.session_state.last_a = answer
     st.session_state.pending = {"evidence": [], "intent": intent, "question": question, "answer": answer, "ks": uid()}
 
 
-def answer_q(question, deps):
+def answer_q(question, deps, display_question=None):
     st.session_state.pending = {}
 
     ok, msg = deps["validate_question"](question)
     if not ok:
-        st.warning(msg); return
+        st.warning(msg); return True
     if st.session_state.get("stop_requested"):
         st.session_state.stop_requested = False
         st.session_state.is_processing  = False
-        return
+        return True
 
     intent = detect_intent(question)
+    quiz_followup = is_quiz_followup(question, st.session_state.chat)
+    if quiz_followup:
+        intent["quiz"] = True
 
     file_ext_for_stream = os.path.splitext(st.session_state.get("file_path", ""))[1].lower()
     if file_ext_for_stream not in {".csv", ".xlsx", ".xls"} and not any(intent.values()):
-        _answer_streaming(question, intent)
-        return
+        _answer_streaming(question, intent, display_question)
+        return True
 
     # Safety net: N records + structured file → always regen_doc
     _fp  = st.session_state.get("file_path", "")
@@ -1845,11 +1909,14 @@ def answer_q(question, deps):
         with st.spinner("Generating quiz..."):
             if st.session_state.get("stop_requested"):
                 st.session_state.is_processing = False; return
-            quiz = gen_quiz(st.session_state.doc_text)
+            quiz = gen_quiz(st.session_state.doc_text, difficulty="advanced" if quiz_followup else "standard")
         st.session_state.is_processing = False
         ks = uid(); st.session_state.quiz_store[ks] = quiz
         marker = f"__QUIZ__{ks}"
         st.session_state.chat.append({"role": "assistant", "content": marker})
+        if _memory:
+            _memory.add_human_message(question)
+            _memory.add_ai_message("Generated an advanced quiz." if quiz_followup else "Generated a document quiz.")
         st.session_state.pending = {
             "evidence": [], "intent": intent,
             "question": question, "answer": marker, "ks": ks,
@@ -1983,7 +2050,8 @@ def answer_q(question, deps):
     answer = _re.sub(r'\n?\*?\*?Key Takeaway:?\*?\*?.*$', '', answer, flags=_re.IGNORECASE|_re.DOTALL).strip()
 
     st.session_state.is_processing = False
-    st.session_state.chat.append({"role": "assistant", "content": answer})
+    st.session_state.chat.append({"role": "assistant", "content": answer,
+                                  "question": question, "sources": evidence[:3]})
     st.session_state.last_q = question
     st.session_state.last_a = answer
     st.session_state.pending = {
@@ -1991,46 +2059,14 @@ def answer_q(question, deps):
         "question": question, "answer": answer, "ks": uid(),
     }
 
-def run_quick_action(action, deps):
-    if "quiz" not in action.lower() and os.path.splitext(st.session_state.get("file_path", ""))[1].lower() not in {".csv", ".xlsx", ".xls"}:
-        _answer_streaming(action, detect_intent(action))
-        return
-    st.session_state.chat.append({"role": "human", "content": action})
-    if "quiz" in action.lower():
-        with st.spinner("Generating quiz..."):
-            quiz = gen_quiz(st.session_state.doc_text)
-        ks = uid(); st.session_state.quiz_store[ks] = quiz; marker = f"__QUIZ__{ks}"
-        st.session_state.chat.append({"role": "assistant", "content": marker})
-        st.session_state.pending = {"evidence": [], "intent": {"quiz": True}, "question": action, "answer": marker, "ks": ks}
-        return
-    with st.spinner("Working on it..."):
-        result = direct_summarize(st.session_state.doc_text, action, st.session_state.answer_mode)
-    if not result or not result.strip(): result = "Could not generate response. Please try again."
-    st.session_state.chat.append({"role": "assistant", "content": result})
-    st.session_state.last_q = action; st.session_state.last_a = result
-    st.session_state.pending = {"evidence": [], "intent": {}, "question": action, "answer": result, "ks": uid()}
-
 def render_pending(p):
     if not p:
         return
 
-    ev       = p.get("evidence", [])
     intent   = p.get("intent", {})
     question = p.get("question", "")
     answer   = p.get("answer", "")
     ks       = p.get("ks", "")
-
-    # Evidence
-    if ev:
-        with st.expander("Evidence Sources", expanded=False):
-            for i, chunk in enumerate(ev, 1):
-                st.markdown(
-                    f"<div style='background:rgba(99,102,241,0.04);border-left:2px solid "
-                    f"rgba(99,102,241,0.3);border-radius:0 8px 8px 0;padding:10px 14px;"
-                    f"margin:6px 0;font-size:0.79rem;color:#64748b;'>"
-                    f"<strong style='color:#a5b4fc;'>Source {i}</strong><br>{chunk}</div>",
-                    unsafe_allow_html=True,
-                )
 
     if intent.get("quiz"):
         return
@@ -2367,7 +2403,7 @@ def _show_upload_sidebar_only():
                     f"<div class='doc-size'>{f.size/1024:.0f} KB</div></div>",
                     unsafe_allow_html=True)
             lbl = f"Process {len(files)} Files" if len(files) > 1 else "Process Document"
-            if st.button(lbl, width="stretch"):
+            if st.button(lbl, width="stretch", type="primary"):
 
                 st.session_state["_process_clicked"] = True
                 st.session_state["_pending_files"] = files
@@ -2500,7 +2536,7 @@ def main():
             for f in files:
                 st.markdown(f"<div class='doc-card'><div class='doc-name'>{escape(f.name)}</div><div class='doc-size'>{f.size/1024:.0f} KB</div></div>", unsafe_allow_html=True)
             lbl = f"Process {len(files)} Files" if len(files) > 1 else "Process Document"
-            if st.button(lbl, width="stretch"):
+            if st.button(lbl, width="stretch", type="primary"):
                 if len(files) == 1:
                     if process_doc(files[0], deps): st.success(f"Ready: {files[0].name}"); st.rerun()
                 else:
@@ -2526,7 +2562,6 @@ def main():
             st.markdown("---")
             st.markdown("<span class='sec-lbl'>Active Document</span>", unsafe_allow_html=True)
             st.markdown(f"<div class='doc-card'><div class='doc-name'>📄 {escape(st.session_state.doc_name)}</div></div>", unsafe_allow_html=True)
-            st.markdown(f"<div class='msg-c'><span class='mc-n'>{len(st.session_state.chat)}</span><span class='mc-l'>Messages</span></div>", unsafe_allow_html=True)
             if len(st.session_state.multi_docs) > 1:
                 st.markdown("---")
                 st.markdown("<span class='sec-lbl'>All Documents</span>", unsafe_allow_html=True)
@@ -2545,18 +2580,13 @@ def main():
                             switch_document(doc, deps)
                             st.rerun()
             st.markdown("---")
-            st.markdown("<span class='sec-lbl'>Quick Actions</span>", unsafe_allow_html=True)
-            for i, act in enumerate(["Summarize document","Extract action items","Identify all risks","Extract key metrics","Generate FAQ","Create a quiz"]):
-                if st.button(act, width="stretch", key=f"qa_{i}"):
-                    run_quick_action(act, deps); st.rerun()
-            st.markdown("---")
 
             st.markdown("---")
             cc1, cc2 = st.columns(2)
             with cc1:
                 if st.button("Clear", width="stretch"):
-                    st.session_state.memory.clear(); st.session_state.chat = []
-                    st.session_state.pending = {}; st.session_state.quiz_store = {}; st.rerun()
+                    st.session_state.memory.clear(); st.session_state.chat.clear()
+                    st.session_state.pending = {}; st.session_state.quiz_store.clear(); st.rerun()
             with cc2:
                 if st.button("New File", width="stretch"):
                     from app.document_state import reset_document_state
@@ -2589,10 +2619,11 @@ def main():
                                   ("Summarize document", "Create a quiz", "Extract the key points")):
         with col:
             if st.button(label, width="stretch", key=f"main_action_{label}"):
-                run_quick_action(action, deps)
+                st.session_state.queued_question = {"question": action, "display": action}
                 st.rerun()
     with st.expander("Preview document text", expanded=False):
-        st.text(st.session_state.doc_text[:2500] + ("\n…" if len(st.session_state.doc_text) > 2500 else ""))
+        st.text_area("Extracted text preview", st.session_state.doc_text[:3500],
+                     height=190, disabled=True, label_visibility="collapsed")
 
     if len(st.session_state.multi_docs) > 1:
         with st.expander(f"Multi-Document Panel  -  {len(st.session_state.multi_docs)} documents loaded", expanded=False):
@@ -2694,53 +2725,42 @@ def main():
             else:
                 with st.chat_message("assistant"):
                     st.markdown(content)
-                    if idx == len(st.session_state.chat) - 1:
+                    if not msg.get("error"):
                         render_tts(content, ks=str(idx))
+                    render_sources(msg.get("sources", []))
+                    if idx == len(st.session_state.chat) - 1 and msg.get("question") and not msg.get("error"):
+                        if st.button("Expand this answer", key=f"expand_answer_{idx}"):
+                            st.session_state.queued_question = {
+                                "question": f"Expand your answer to this earlier question: {msg['question']}. Add relevant details from the document, and avoid repeating the same explanation.",
+                                "display": "Expand this answer",
+                            }
+                            st.rerun()
+
+    queued = st.session_state.get("queued_question")
+    if queued:
+        st.session_state.queued_question = None
+        streamed = answer_q(queued["question"], deps, display_question=queued.get("display"))
+        if not streamed:
+            st.rerun()
 
     render_pending(st.session_state.get("pending", {}))
 
-    if st.session_state.chat and st.session_state.chat[-1]["role"] == "assistant":
-        st.caption("Continue the conversation")
-        follow_cols = st.columns(3)
-        for col, label, followup in zip(follow_cols, ("Explain simply", "Show evidence", "Go deeper"),
-                                        ("Explain that simply", "What evidence supports that?", "Tell me more about that")):
-            with col:
-                if st.button(label, key=f"followup_{label}", width="stretch"):
-                    answer_q(followup, deps)
-                    st.rerun()
-
-    controls = st.columns([1, 1, 5])
-    if st.session_state.get("is_processing"):
-        with controls[0]:
-            if st.button("Stop", key="global_stop"):
-                st.session_state.stop_requested = True
-                st.session_state.is_processing = False
-                st.rerun()
-
-    voice_question = None
-    with controls[1]:
-        try:
-            is_https = st.context.headers.get("x-forwarded-proto") == "https"
-        except Exception:
-            is_https = False
-        if is_https:
-            try:
-                from streamlit_mic_recorder import mic_recorder
-                audio = mic_recorder(start_prompt="🎙", stop_prompt="⏹", key="voice")
-                if audio and audio.get("bytes"):
-                    fn = lazy("agents.voice_agent", "transcribe_audio_file")
-                    vr = fn(audio["bytes"])
-                    if vr.get("success"):
-                        voice_question = vr.get("text")
-            except Exception:
-                st.caption("Voice unavailable")
-
-    question = st.chat_input("Ask anything about your document...")
-    submitted = question or voice_question
-    if submitted:
+    st.caption("Use the microphone in the message box to ask by voice. Recording is transcribed by Groq or Google.")
+    submission = st.chat_input("Ask a question about this document", accept_audio=True, key="document_chat_input")
+    if submission:
+        submitted = submission.text.strip()
+        if submission.audio is not None:
+            with st.spinner("Transcribing your voice question…"):
+                result = lazy("agents.voice_agent", "transcribe_audio_file")(submission.audio.getvalue())
+            if result.get("success"):
+                submitted = (submitted + " " + result["text"]).strip()
+            else:
+                st.warning(result.get("error", "Could not transcribe the recording. Please try again."))
+        if not submitted:
+            return
         st.session_state.pending = {}
         st.session_state["_regen_done"] = False
-        answer_q(submitted, deps)
+        st.session_state.queued_question = {"question": submitted, "display": submitted}
         st.rerun()
 
 if __name__ == "__main__":

@@ -121,7 +121,7 @@ def run_workflow(
 
     chat_history = ""
     if memory and not memory.is_empty():
-        chat_history = memory.get_history_as_text()
+        chat_history = memory.get_history_as_text(question)
 
     initial = AgentState(
         question=question, intent="", route="", context="", answer="",

@@ -38,11 +38,13 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 - Export — say "export as PDF" to download your answer
 
 **Other Features**
-- Read Aloud — browser text-to-speech on every answer
-- Smart Prompts — auto-generated questions from your document
-- Stop Button — cancel a query mid-processing
+- Streaming answers for ordinary document questions
+- Listen to answer — browser text-to-speech on every answer, including earlier replies
+- Voice questions from the microphone in the chat input; transcription uses Groq or Google speech recognition
+- Document-specific suggested questions generated once in the background
+- Source passages attached to each grounded answer
 - Multi-document query and comparison
-- Session memory — remembers conversation context
+- Document-scoped session memory — keeps each document's chat while the browser session is open
 
 ---
 
