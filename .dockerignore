@@ -18,6 +18,7 @@ logs/
 
 # Vector DB — rebuilt inside container
 vector_db/
+data/
 
 # Models — mounted as volume
 models/

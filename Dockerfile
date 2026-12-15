@@ -44,5 +44,5 @@ CMD ["streamlit", "run", "app/main.py", \
      "--server.address=0.0.0.0", \
      "--server.headless=true", \
      "--server.fileWatcherType=none", \
-     "--server.enableCORS=false", \
-     "--server.enableXsrfProtection=false"]
+     "--server.enableCORS=true", \
+     "--server.enableXsrfProtection=true"]

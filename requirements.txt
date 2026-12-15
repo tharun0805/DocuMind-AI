@@ -30,3 +30,4 @@ langchain-groq
 plotly
 kaleido
 pillow
+ddgs==9.16.1
