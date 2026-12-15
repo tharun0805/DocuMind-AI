@@ -176,6 +176,7 @@ def init(deps):
         "answer_mode": "detailed",
         "multi_docs": [],
         "multi_chat": [],
+        "view_mode": "document",
         "last_q": "",
         "last_a": "",
         "pending": {},
@@ -220,6 +221,8 @@ def _reconcile_uploaded_documents(files, deps):
             discard_temp_file(document.get("path", ""))
     st.session_state.multi_docs = retained
     st.session_state.multi_chat = []
+    if len(retained) < 2:
+        st.session_state.view_mode = "document"
     if not retained:
         reset_document_state(st.session_state, deps["SessionMemory"])
     elif st.session_state.doc_name not in {doc["name"] for doc in retained}:
@@ -1795,6 +1798,7 @@ def process_multi_parallel(files, deps):
 
 def switch_document(doc, deps):
     """Switch to the index owned by this document and session."""
+    st.session_state.view_mode = "document"
     for old_doc in st.session_state.multi_docs:
         if old_doc["name"] == st.session_state.get("doc_name"):
             old_doc["chat"] = st.session_state.chat
@@ -2507,28 +2511,40 @@ def run_multi_document_question(question, compare=False):
     st.session_state.multi_chat.append({"role": "assistant", "content": answer})
 
 
-def render_multi_document_sidebar():
+def render_multi_document_workspace():
     docs = st.session_state.multi_docs
-    with st.expander(f"Ask across {len(docs)} documents", expanded=True):
-        st.caption("Use all loaded files for a question or comparison.")
-        if st.session_state.multi_chat:
-            with st.container(height=300, border=True):
-                for message in st.session_state.multi_chat[-8:]:
-                    st.caption("You" if message["role"] == "human" else "Across documents")
-                    st.markdown(message["content"])
-        submission = st.chat_input(
-            "Ask or record a question", accept_audio=True, key="multi_document_chat_input",
+    st.markdown(
+        "<div class='workspace-heading'><div><span class='workspace-eyebrow'>Multi-document chat</span>"
+        "<h1>Explore your documents together</h1>"
+        f"<p>Ask questions across {len(docs)} loaded documents.</p>"
+        "</div><span class='workspace-status'>All documents</span></div>",
+        unsafe_allow_html=True,
+    )
+    names = "".join(
+        f"<span class='multi-doc-chip' title='{escape(doc['name'], quote=True)}'>{escape(doc['name'])}</span>"
+        for doc in docs
+    )
+    st.markdown(f"<div class='multi-doc-list'>{names}</div>", unsafe_allow_html=True)
+    if st.button("Compare documents", key="multi_compare"):
+        run_multi_document_question(
+            "Compare the loaded documents and explain their key similarities and differences.",
+            compare=True,
         )
-        if submission:
-            question = submitted_chat_question(submission)
-            if question:
-                run_multi_document_question(question)
-                st.rerun()
-        if st.button("Compare documents", key="multi_compare", width="stretch"):
-            run_multi_document_question(
-                "Compare the loaded documents and explain their key similarities and differences.",
-                compare=True,
-            )
+
+    for index, message in enumerate(st.session_state.multi_chat):
+        with st.chat_message("user" if message["role"] == "human" else "assistant"):
+            st.markdown(message["content"])
+            if message["role"] == "assistant":
+                render_tts(message["content"], ks=f"multi_{index}")
+
+    st.caption("Ask across all loaded documents. Type or use the microphone.")
+    submission = st.chat_input(
+        "Ask across all documents", accept_audio=True, key="multi_document_chat_input",
+    )
+    if submission:
+        question = submitted_chat_question(submission)
+        if question:
+            run_multi_document_question(question)
             st.rerun()
 
 
@@ -2646,9 +2662,6 @@ def main():
 
         if st.session_state.doc_ready:
             st.markdown("---")
-            if len(st.session_state.multi_docs) > 1:
-                render_multi_document_sidebar()
-                st.markdown("---")
             st.selectbox(
                 "Answer style",
                 ["detailed", "quick", "bullet", "executive", "beginner"],
@@ -2684,6 +2697,13 @@ def main():
                         if st.button("Use", key=f"sw_{i}", use_container_width=True):
                             switch_document(doc, deps)
                             st.rerun()
+                if st.session_state.view_mode == "multi":
+                    if st.button("Back to document chat", key="close_multi_chat", width="stretch"):
+                        st.session_state.view_mode = "document"
+                        st.rerun()
+                elif st.button("Open multi-document chat", key="open_multi_chat", width="stretch", type="primary"):
+                    st.session_state.view_mode = "multi"
+                    st.rerun()
             st.markdown("---")
 
             st.markdown("---")
@@ -2701,6 +2721,10 @@ def main():
 
     if not st.session_state.doc_ready:
         show_hero(); return
+
+    if len(st.session_state.multi_docs) > 1 and st.session_state.view_mode == "multi":
+        render_multi_document_workspace()
+        return
 
     st.markdown(
         "<div class='workspace-heading'><div>"

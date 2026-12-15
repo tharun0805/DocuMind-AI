@@ -91,6 +91,13 @@ div[class*="st-key-sp_"] button p { white-space: normal !important; overflow: vi
 }
 .jump-latest:hover { background: #354b73; border-color: #88a4d0; }
 #latest-conversation { scroll-margin-bottom: 7rem; }
+.multi-doc-list { display: flex; flex-wrap: wrap; gap: .55rem; margin: 1rem 0 1.3rem; }
+.multi-doc-chip {
+    display: inline-block; max-width: min(100%, 360px); overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; padding: .5rem .75rem;
+    background: #17243b; border: 1px solid #354967; border-radius: 9px;
+    color: #d9e6ff; font-size: .78rem;
+}
 div[data-testid="stExpander"] { background: #101a2c !important; border-color: #2d3a52 !important; }
 section[data-testid="stSidebar"] .doc-name { color: #dbeafe !important; }
 section[data-testid="stSidebar"] .doc-size,

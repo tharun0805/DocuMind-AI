@@ -232,8 +232,9 @@ Type your question in the chat box at the bottom and press Enter.
 
 ### Working with multiple documents
 1. Upload and process at least two files.
-2. Open **Ask across documents** in the sidebar. Type a question or use its microphone.
-3. Select **Compare documents** for a comparison. Cross-document answers stay in the sidebar, separate from the current document chat.
+2. Select **Open multi-document chat** in the sidebar. This opens a separate conversation on the main screen.
+3. Type a question or use the microphone. Select **Compare documents** for a comparison.
+4. Select **Back to document chat** in the sidebar to return to the current document's conversation.
 
 ---
 

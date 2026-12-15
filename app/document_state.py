@@ -37,6 +37,7 @@ def reset_document_state(state, memory_factory):
     state["prompts_pending"] = False
     state["multi_docs"] = []
     state["multi_chat"] = []
+    state["view_mode"] = "document"
     state["pending"] = {}
     state["quiz_store"] = {}
     state["is_processing"] = False
