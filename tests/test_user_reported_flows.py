@@ -30,7 +30,8 @@ class DocumentStateTests(unittest.TestCase):
         state = {
             "doc_ready": True, "doc_name": "first.pdf", "doc_text": "private text",
             "document_index": object(), "prompts": ["old prompt"],
-            "multi_docs": [{"name": "first.pdf"}], "quiz_score_old": {1: True},
+            "multi_docs": [{"name": "first.pdf"}], "multi_chat": [{"role": "human", "content": "old"}],
+            "quiz_score_old": {1: True},
             "fmm": Mock(),
         }
         self.assertEqual(retained_documents(state["multi_docs"], []), [])
@@ -39,6 +40,8 @@ class DocumentStateTests(unittest.TestCase):
         self.assertEqual(state["prompts"], [])
         self.assertIsNone(state["document_index"])
         self.assertNotIn("quiz_score_old", state)
+        self.assertEqual(state["multi_chat"], [])
+        self.assertTrue(state["_reset_workspace_mode"])
         state["fmm"].clear_all.assert_called_once()
 
     def test_removing_one_upload_retains_only_the_other_document(self):

@@ -1,4 +1,6 @@
 import unittest
+from types import SimpleNamespace
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
@@ -10,6 +12,55 @@ def run_workspace():
 
 
 class WorkspaceSmokeTests(unittest.TestCase):
+    def test_all_documents_workspace_keeps_document_chat_and_accepts_questions(self):
+        from app import main as app_main
+        from memory.file_memory_manager import FileMemoryManager
+        from memory.session_memory import SessionMemory
+
+        first_chat = [{"role": "human", "content": "A question about the first file"}]
+        documents = [
+            {"name": "first.pdf", "path": "first.pdf", "text": "First document text.",
+             "index": object(), "chat": first_chat, "quiz_store": {}, "prompts": []},
+            {"name": "second.pdf", "path": "second.pdf", "text": "Second document text.",
+             "index": object(), "chat": [], "quiz_store": {}, "prompts": []},
+        ]
+        app = AppTest.from_function(run_workspace, default_timeout=30)
+        app.session_state.doc_ready = True
+        app.session_state.doc_name = "first.pdf"
+        app.session_state.doc_text = documents[0]["text"]
+        app.session_state.file_path = "first.pdf"
+        app.session_state.document_index = documents[0]["index"]
+        app.session_state.multi_docs = documents
+        app.session_state.chat = first_chat
+        app.session_state.quiz_store = documents[0]["quiz_store"]
+        app.session_state.memory = SessionMemory()
+        app.session_state.fmm = FileMemoryManager()
+        with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None):
+            app.run()
+            app.radio[0].set_value("All documents").run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(app.chat_input[0].key, "multi_document_chat_input")
+        self.assertTrue(any("Ask across your documents" in item.value for item in app.markdown))
+        with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None), \
+             patch("agents.multi_document_agent.query_multiple_documents", return_value="Both documents discuss encryption."):
+            app.chat_input[0].set_value("What do both documents discuss?").run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(app.session_state.multi_chat[-1]["content"], "Both documents discuss encryption.")
+        self.assertEqual(app.session_state.chat, first_chat)
+        with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None):
+            app.radio[0].set_value("This document").run()
+        self.assertEqual(app.session_state.chat[0]["content"], "A question about the first file")
+
+    def test_recorded_question_uses_shared_transcription_for_both_workspaces(self):
+        from app import main as app_main
+
+        audio = SimpleNamespace(getvalue=lambda: b"recorded audio")
+        submission = SimpleNamespace(text="", audio=audio)
+        with patch.object(app_main.st, "spinner", return_value=nullcontext()), \
+             patch.object(app_main, "lazy", return_value=lambda data: {"success": True, "text": "spoken question"}) as get_transcriber:
+            self.assertEqual(app_main.submitted_chat_question(submission), "spoken question")
+        get_transcriber.assert_called_once_with("agents.voice_agent", "transcribe_audio_file")
+
     def test_document_workspace_renders_chat_input_and_history(self):
         from app import main as app_main
         from memory.file_memory_manager import FileMemoryManager

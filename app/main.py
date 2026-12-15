@@ -1,4 +1,4 @@
-﻿import sys
+import sys
 import os
 from unittest import result
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -175,6 +175,8 @@ def init(deps):
         "prompts": [],
         "answer_mode": "detailed",
         "multi_docs": [],
+        "multi_chat": [],
+        "workspace_mode": "This document",
         "last_q": "",
         "last_a": "",
         "pending": {},
@@ -218,6 +220,9 @@ def _reconcile_uploaded_documents(files, deps):
             st.session_state.fmm.clear_memory(document["name"])
             discard_temp_file(document.get("path", ""))
     st.session_state.multi_docs = retained
+    st.session_state.multi_chat = []
+    if len(retained) < 2:
+        st.session_state.workspace_mode = "This document"
     if not retained:
         reset_document_state(st.session_state, deps["SessionMemory"])
     elif st.session_state.doc_name not in {doc["name"] for doc in retained}:
@@ -1680,6 +1685,7 @@ def process_doc(f, deps):
         st.session_state.prompts = suggested_questions(text, f.name)
         st.session_state.prompts_pending = False
         st.session_state.doc_ready  = True          # <── UI unlocks HERE
+        st.session_state.multi_chat.clear()
         st.session_state.chat       = []
         st.session_state.pending    = {}
         st.session_state.quiz_store = {}
@@ -1752,6 +1758,8 @@ def process_multi_parallel(files, deps):
                 status.markdown(f"<p style='color:#a5b4fc;font-size:0.82rem;'>✓ {nm}</p>", unsafe_allow_html=True)
                 all_docs.append(doc)
     if all_docs:
+        if any(existing_docs.get(doc["name"]) is not doc for doc in all_docs):
+            st.session_state.multi_chat.clear()
         prog.progress(70); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Building indexes...</p>", unsafe_allow_html=True)
         for old_doc in st.session_state.multi_docs:
             if old_doc["name"] == st.session_state.get("doc_name"):
@@ -2472,6 +2480,71 @@ def render_startup_warnings():
         st.sidebar.warning(warn)
 
 
+def submitted_chat_question(submission):
+    """Read typed and recorded input from either document workspace."""
+    question = (submission.text or "").strip()
+    if submission.audio is not None:
+        with st.spinner("Transcribing your voice question…"):
+            result = lazy("agents.voice_agent", "transcribe_audio_file")(submission.audio.getvalue())
+        if result.get("success"):
+            question = f"{question} {result['text']}".strip()
+        else:
+            st.warning(result.get("error", "Could not transcribe the recording. Please try again."))
+    return question
+
+
+def run_multi_document_question(question, compare=False):
+    """Answer in the all-documents conversation without changing any document chat."""
+    docs = st.session_state.multi_docs
+    st.session_state.multi_chat.append({"role": "human", "content": question})
+    with st.spinner("Comparing documents…" if compare else "Searching across documents…"):
+        try:
+            if compare:
+                answer = lazy("agents.multi_document_agent", "compare_documents")(docs)
+            else:
+                answer = lazy("agents.multi_document_agent", "query_multiple_documents")(question, docs)
+        except Exception as exc:
+            logger.warning(f"Multi-document request failed: {type(exc).__name__}: {exc}")
+            answer = compare_docs_direct(docs) if compare else query_multi_direct(question, docs)
+    answer = str(answer or "").strip() or "I could not complete that request. Please try again."
+    st.session_state.multi_chat.append({"role": "assistant", "content": answer})
+
+
+def render_multi_document_workspace():
+    docs = st.session_state.multi_docs
+    st.markdown(
+        "<div class='workspace-heading'><div><span class='workspace-eyebrow'>All documents</span>"
+        "<h1>Ask across your documents</h1>"
+        f"<p>Questions and comparisons use the {len(docs)} loaded documents.</p>"
+        "</div><span class='workspace-status'>Ready to explore</span></div>",
+        unsafe_allow_html=True,
+    )
+    cards = "".join(
+        f"<div class='multi-document-card' title='{escape(doc['name'], quote=True)}'>"
+        f"<span>Document {i}</span><strong>{escape(doc['name'])}</strong></div>"
+        for i, doc in enumerate(docs, 1)
+    )
+    st.markdown(f"<div class='multi-document-list'>{cards}</div>", unsafe_allow_html=True)
+    if st.button("Compare documents", key="multi_compare", type="secondary"):
+        run_multi_document_question("Compare the loaded documents and explain their key similarities and differences.", compare=True)
+
+    for i, message in enumerate(st.session_state.multi_chat):
+        with st.chat_message("user" if message["role"] == "human" else "assistant"):
+            st.markdown(message["content"])
+            if message["role"] == "assistant":
+                render_tts(message["content"], ks=f"multi_{i}")
+
+    st.caption("Ask across all loaded documents. You can type or use the microphone.")
+    submission = st.chat_input(
+        "Ask across all documents", accept_audio=True, key="multi_document_chat_input",
+    )
+    if submission:
+        question = submitted_chat_question(submission)
+        if question:
+            run_multi_document_question(question)
+            st.rerun()
+
+
 def main():
 
     st.markdown(CSS, unsafe_allow_html=True)
@@ -2495,6 +2568,8 @@ def main():
     deps = load_core()
     show_startup_check()
     init(deps)
+    if st.session_state.pop("_reset_workspace_mode", False):
+        st.session_state.workspace_mode = "This document"
     # ── Generate smart prompts after document is ready ────────────
     # Runs in main Streamlit thread so session_state updates correctly.
     # This is triggered on the first rerun after document upload.
@@ -2586,6 +2661,13 @@ def main():
 
         if st.session_state.doc_ready:
             st.markdown("---")
+            if len(st.session_state.multi_docs) > 1:
+                st.radio(
+                    "Workspace",
+                    ["This document", "All documents"],
+                    key="workspace_mode",
+                )
+                st.markdown("---")
             st.selectbox(
                 "Answer style",
                 ["detailed", "quick", "bullet", "executive", "beginner"],
@@ -2639,6 +2721,10 @@ def main():
     if not st.session_state.doc_ready:
         show_hero(); return
 
+    if len(st.session_state.multi_docs) > 1 and st.session_state.workspace_mode == "All documents":
+        render_multi_document_workspace()
+        return
+
     st.markdown(
         "<div class='workspace-heading'><div>"
         "<span class='workspace-eyebrow'>DocuMind workspace</span>"
@@ -2668,93 +2754,6 @@ def main():
             '<a class="jump-latest" href="#latest-conversation" aria-label="Jump to latest message">'
             '↓ Latest message</a>', unsafe_allow_html=True,
         )
-
-    if len(st.session_state.multi_docs) > 1:
-        with st.expander(f"Multi-Document Panel  -  {len(st.session_state.multi_docs)} documents loaded", expanded=False):
-            st.markdown(
-                "<span style='font-size:0.6rem;font-weight:700;color:rgba(99,102,241,0.55);"
-                "text-transform:uppercase;letter-spacing:2px;'>Loaded Documents</span>",
-                unsafe_allow_html=True)
-            badge_parts = []
-            for d in st.session_state.multi_docs:
-                is_act = d["name"] == st.session_state.doc_name
-                bg = "rgba(99,102,241,0.18)" if is_act else "rgba(30,41,59,0.6)"
-                border = "rgba(99,102,241,0.4)" if is_act else "rgba(51,65,85,0.4)"
-                color = "#a5b4fc" if is_act else "#64748b"
-                badge_parts.append(
-                    f"<span style='background:{bg};border:1px solid {border};"
-                    f"border-radius:7px;padding:5px 12px;font-size:0.73rem;color:{color};"
-                    f"margin:3px 3px;display:inline-block;font-weight:600;'>"
-                    f"{'[Active] ' if is_act else ''}{escape(d['name'])}</span>"
-                )
-            st.markdown(
-                f"<div style='margin:8px 0 14px;line-height:2;'>{''.join(badge_parts)}</div>",
-                unsafe_allow_html=True)
-            st.markdown(
-                "<span style='font-size:0.6rem;font-weight:700;color:rgba(99,102,241,0.55);"
-                "text-transform:uppercase;letter-spacing:2px;margin-bottom:6px;display:block;'>"
-                "Ask across all documents:</span>",
-                unsafe_allow_html=True)
-            mq = st.text_input(
-                "Multi-document query",
-                key="mq_input",
-                placeholder="e.g. What are common themes across all documents?",
-                label_visibility="collapsed"
-            )
-            mc1, mc2 = st.columns(2)
-            with mc1:
-                if st.button("Query All Documents", width="stretch", key="btn_qall"):
-                    if mq and mq.strip():
-                        with st.spinner(f"Querying {len(st.session_state.multi_docs)} documents..."):
-                            try:
-                                ans = lazy("agents.multi_document_agent","query_multiple_documents")(mq, st.session_state.multi_docs)
-                            except Exception:
-                                ans = query_multi_direct(mq, st.session_state.multi_docs)
-                        if not ans or not ans.strip():
-                            ans = query_multi_direct(mq, st.session_state.multi_docs)
-                        st.session_state.chat.append({"role":"human","content":f"[Multi-Doc Query] {mq}"})
-                        st.session_state.chat.append({"role":"assistant","content":ans})
-                        st.session_state.pending = {"evidence":[],"intent":{},"question":mq,"answer":ans,"ks":uid()}
-                        st.rerun()
-                    else:
-                        st.warning("Please type a question above before clicking Query All.")
-            with mc2:
-                if st.button("Compare All Documents", width="stretch", key="btn_cmpall"):
-                    with st.spinner(f"Comparing {len(st.session_state.multi_docs)} documents..."):
-                        try:
-                            comp = lazy("agents.multi_document_agent","compare_documents")(st.session_state.multi_docs)
-                        except Exception:
-                            comp = compare_docs_direct(st.session_state.multi_docs)
-                    if not comp or not comp.strip():
-                        comp = compare_docs_direct(st.session_state.multi_docs)
-                    st.session_state.chat.append({"role":"human","content":f"Compare all {len(st.session_state.multi_docs)} documents"})
-                    st.session_state.chat.append({"role":"assistant","content":comp})
-                    st.session_state.pending = {"evidence":[],"intent":{},"question":"compare","answer":comp,"ks":uid()}
-                    st.rerun()
-
-    if False and len(st.session_state.multi_docs) > 1:
-        with st.expander(f"Multi-Document Panel - {len(st.session_state.multi_docs)} loaded", expanded=False):
-            badge_html = "".join([f"<span style='background:rgba({'99,102,241' if d['name']==st.session_state.doc_name else '30,41,59'},0.4);border:1px solid rgba({'99,102,241' if d['name']==st.session_state.doc_name else '51,65,85'},0.3);border-radius:7px;padding:4px 10px;font-size:0.72rem;color:{'#a5b4fc' if d['name']==st.session_state.doc_name else '#64748b'};margin:3px;display:inline-block;'>{'✅' if d['name']==st.session_state.doc_name else '📄'} {d['name']}</span>" for d in st.session_state.multi_docs])
-            st.markdown(f"<div style='margin-bottom:12px;'>{badge_html}</div>", unsafe_allow_html=True)
-            mq = st.text_input("Ask across all documents:", key="mq_input")
-            mc1, mc2 = st.columns(2)
-            with mc1:
-                if st.button("Query All", width="stretch", key="btn_qall"):
-                    if mq:
-                        with st.spinner("Querying all..."):
-                            try: ans = lazy("agents.multi_document_agent","query_multiple_documents")(mq, st.session_state.multi_docs)
-                            except Exception: ans = query_multi_direct(mq, st.session_state.multi_docs)
-                        st.session_state.chat.append({"role":"human","content":f"[All Docs] {mq}"})
-                        st.session_state.chat.append({"role":"assistant","content":ans})
-                        st.session_state.pending = {"evidence":[],"intent":{},"question":mq,"answer":ans,"ks":uid()}; st.rerun()
-            with mc2:
-                if st.button("Compare All", width="stretch", key="btn_cmpall"):
-                    with st.spinner("Comparing..."):
-                        try: comp = lazy("agents.multi_document_agent","compare_documents")(st.session_state.multi_docs)
-                        except Exception: comp = compare_docs_direct(st.session_state.multi_docs)
-                    st.session_state.chat.append({"role":"human","content":"Compare all documents"})
-                    st.session_state.chat.append({"role":"assistant","content":comp})
-                    st.session_state.pending = {"evidence":[],"intent":{},"question":"compare","answer":comp,"ks":uid()}; st.rerun()
 
     for idx, msg in enumerate(st.session_state.chat):
         if msg["role"] == "human":
@@ -2793,14 +2792,7 @@ def main():
     st.caption("Use the microphone in the message box to ask by voice. Recording is transcribed by Groq or Google.")
     submission = st.chat_input("Ask a question about this document", accept_audio=True, key="document_chat_input")
     if submission:
-        submitted = submission.text.strip()
-        if submission.audio is not None:
-            with st.spinner("Transcribing your voice question…"):
-                result = lazy("agents.voice_agent", "transcribe_audio_file")(submission.audio.getvalue())
-            if result.get("success"):
-                submitted = (submitted + " " + result["text"]).strip()
-            else:
-                st.warning(result.get("error", "Could not transcribe the recording. Please try again."))
+        submitted = submitted_chat_question(submission)
         if not submitted:
             return
         st.session_state.pending = {}

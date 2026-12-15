@@ -231,11 +231,10 @@ Type your question in the chat box at the bottom and press Enter.
 | `identify risks` | Lists all risks mentioned |
 
 ### Working with multiple documents
-1. Process your first document
-2. Upload a second file using the **Add Document** button in the sidebar
-3. Use the **Multi-Document Panel** that appears to:
-   - Ask a question across all documents at once
-   - Compare all documents side by side
+1. Upload and process at least two files.
+2. In the sidebar, choose **All documents** under **Workspace**. This control remains available while you read a document chat.
+3. Type a cross-document question or use the microphone in the message box. Select **Compare documents** for a comparison.
+4. Choose **This document** to return to the current file's conversation.
 
 ---
 

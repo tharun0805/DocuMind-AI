@@ -33,6 +33,8 @@ The chat input now includes a microphone button on localhost, and every answer h
 
 The raw text preview has been removed from the conversation workspace. The sidebar now presents answer styles in plain language, and a floating **Latest message** link helps navigate long conversations. Checked quiz answers and the current score are included in the context for quiz follow-up questions, enabling specific study suggestions.
 
+When two or more documents are loaded, the sidebar exposes a persistent **Workspace** selector. **All documents** opens its own chat with microphone input and a comparison action. Switching back to **This document** keeps the individual document conversation. The former expander in the document page has been removed.
+
 Voice recordings are sent to the configured [Groq transcription service](https://console.groq.com/docs/speech-to-text) when a Groq key is present, with the existing Google speech recognition path as a fallback. The recording is used to turn the voice question into chat text.
 
 ## Retest

@@ -91,6 +91,15 @@ div[class*="st-key-sp_"] button p { white-space: normal !important; overflow: vi
 }
 .jump-latest:hover { background: #354b73; border-color: #88a4d0; }
 #latest-conversation { scroll-margin-bottom: 7rem; }
+.multi-document-list { display: flex; flex-wrap: wrap; gap: .7rem; margin: 1.2rem 0 1rem; }
+.multi-document-card {
+    min-width: 0; max-width: min(100%, 430px); flex: 1 1 260px;
+    padding: .75rem .95rem; border: 1px solid #344663; border-radius: 11px;
+    background: #141f33;
+}
+.multi-document-card span { display: block; color: #9bb0cf; font-size: .71rem; margin-bottom: .3rem; }
+.multi-document-card strong { display: block; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; color: #e4edff; font-size: .84rem; font-weight: 600; }
 div[data-testid="stExpander"] { background: #101a2c !important; border-color: #2d3a52 !important; }
 section[data-testid="stSidebar"] .doc-name { color: #dbeafe !important; }
 section[data-testid="stSidebar"] .doc-size,
