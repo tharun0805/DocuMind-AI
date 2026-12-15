@@ -176,7 +176,6 @@ def init(deps):
         "answer_mode": "detailed",
         "multi_docs": [],
         "multi_chat": [],
-        "workspace_mode": "This document",
         "last_q": "",
         "last_a": "",
         "pending": {},
@@ -221,8 +220,6 @@ def _reconcile_uploaded_documents(files, deps):
             discard_temp_file(document.get("path", ""))
     st.session_state.multi_docs = retained
     st.session_state.multi_chat = []
-    if len(retained) < 2:
-        st.session_state.workspace_mode = "This document"
     if not retained:
         reset_document_state(st.session_state, deps["SessionMemory"])
     elif st.session_state.doc_name not in {doc["name"] for doc in retained}:
@@ -2510,38 +2507,28 @@ def run_multi_document_question(question, compare=False):
     st.session_state.multi_chat.append({"role": "assistant", "content": answer})
 
 
-def render_multi_document_workspace():
+def render_multi_document_sidebar():
     docs = st.session_state.multi_docs
-    st.markdown(
-        "<div class='workspace-heading'><div><span class='workspace-eyebrow'>All documents</span>"
-        "<h1>Ask across your documents</h1>"
-        f"<p>Questions and comparisons use the {len(docs)} loaded documents.</p>"
-        "</div><span class='workspace-status'>Ready to explore</span></div>",
-        unsafe_allow_html=True,
-    )
-    cards = "".join(
-        f"<div class='multi-document-card' title='{escape(doc['name'], quote=True)}'>"
-        f"<span>Document {i}</span><strong>{escape(doc['name'])}</strong></div>"
-        for i, doc in enumerate(docs, 1)
-    )
-    st.markdown(f"<div class='multi-document-list'>{cards}</div>", unsafe_allow_html=True)
-    if st.button("Compare documents", key="multi_compare", type="secondary"):
-        run_multi_document_question("Compare the loaded documents and explain their key similarities and differences.", compare=True)
-
-    for i, message in enumerate(st.session_state.multi_chat):
-        with st.chat_message("user" if message["role"] == "human" else "assistant"):
-            st.markdown(message["content"])
-            if message["role"] == "assistant":
-                render_tts(message["content"], ks=f"multi_{i}")
-
-    st.caption("Ask across all loaded documents. You can type or use the microphone.")
-    submission = st.chat_input(
-        "Ask across all documents", accept_audio=True, key="multi_document_chat_input",
-    )
-    if submission:
-        question = submitted_chat_question(submission)
-        if question:
-            run_multi_document_question(question)
+    with st.expander(f"Ask across {len(docs)} documents", expanded=True):
+        st.caption("Use all loaded files for a question or comparison.")
+        if st.session_state.multi_chat:
+            with st.container(height=300, border=True):
+                for message in st.session_state.multi_chat[-8:]:
+                    st.caption("You" if message["role"] == "human" else "Across documents")
+                    st.markdown(message["content"])
+        submission = st.chat_input(
+            "Ask or record a question", accept_audio=True, key="multi_document_chat_input",
+        )
+        if submission:
+            question = submitted_chat_question(submission)
+            if question:
+                run_multi_document_question(question)
+                st.rerun()
+        if st.button("Compare documents", key="multi_compare", width="stretch"):
+            run_multi_document_question(
+                "Compare the loaded documents and explain their key similarities and differences.",
+                compare=True,
+            )
             st.rerun()
 
 
@@ -2568,8 +2555,6 @@ def main():
     deps = load_core()
     show_startup_check()
     init(deps)
-    if st.session_state.pop("_reset_workspace_mode", False):
-        st.session_state.workspace_mode = "This document"
     # ── Generate smart prompts after document is ready ────────────
     # Runs in main Streamlit thread so session_state updates correctly.
     # This is triggered on the first rerun after document upload.
@@ -2662,11 +2647,7 @@ def main():
         if st.session_state.doc_ready:
             st.markdown("---")
             if len(st.session_state.multi_docs) > 1:
-                st.radio(
-                    "Workspace",
-                    ["This document", "All documents"],
-                    key="workspace_mode",
-                )
+                render_multi_document_sidebar()
                 st.markdown("---")
             st.selectbox(
                 "Answer style",
@@ -2720,10 +2701,6 @@ def main():
 
     if not st.session_state.doc_ready:
         show_hero(); return
-
-    if len(st.session_state.multi_docs) > 1 and st.session_state.workspace_mode == "All documents":
-        render_multi_document_workspace()
-        return
 
     st.markdown(
         "<div class='workspace-heading'><div>"

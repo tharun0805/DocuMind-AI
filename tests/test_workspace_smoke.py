@@ -12,7 +12,7 @@ def run_workspace():
 
 
 class WorkspaceSmokeTests(unittest.TestCase):
-    def test_all_documents_workspace_keeps_document_chat_and_accepts_questions(self):
+    def test_multi_document_sidebar_keeps_document_chat_and_accepts_questions(self):
         from app import main as app_main
         from memory.file_memory_manager import FileMemoryManager
         from memory.session_memory import SessionMemory
@@ -37,19 +37,25 @@ class WorkspaceSmokeTests(unittest.TestCase):
         app.session_state.fmm = FileMemoryManager()
         with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None):
             app.run()
-            app.radio[0].set_value("All documents").run()
         self.assertEqual(len(app.exception), 0)
-        self.assertEqual(app.chat_input[0].key, "multi_document_chat_input")
-        self.assertTrue(any("Ask across your documents" in item.value for item in app.markdown))
+        input_keys = {item.key for item in app.chat_input}
+        self.assertEqual(input_keys, {"document_chat_input", "multi_document_chat_input"})
+        self.assertFalse(any("Ask across your documents" in item.value for item in app.markdown))
+        self.assertTrue(any("A question about the first file" in item.value for item in app.markdown))
         with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None), \
              patch("agents.multi_document_agent.query_multiple_documents", return_value="Both documents discuss encryption."):
-            app.chat_input[0].set_value("What do both documents discuss?").run()
+            next(item for item in app.chat_input if item.key == "multi_document_chat_input").set_value(
+                "What do both documents discuss?"
+            ).run()
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(app.session_state.multi_chat[-1]["content"], "Both documents discuss encryption.")
         self.assertEqual(app.session_state.chat, first_chat)
-        with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None):
-            app.radio[0].set_value("This document").run()
-        self.assertEqual(app.session_state.chat[0]["content"], "A question about the first file")
+        self.assertTrue(any("Both documents discuss encryption." in item.value for item in app.markdown))
+        with patch.object(app_main, "_reconcile_uploaded_documents", return_value=None), \
+             patch("agents.multi_document_agent.compare_documents", return_value="The documents use different methods."):
+            app.button(key="multi_compare").click().run()
+        self.assertEqual(app.session_state.multi_chat[-1]["content"], "The documents use different methods.")
+        self.assertEqual(app.session_state.chat, first_chat)
 
     def test_recorded_question_uses_shared_transcription_for_both_workspaces(self):
         from app import main as app_main

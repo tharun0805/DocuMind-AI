@@ -41,7 +41,6 @@ class DocumentStateTests(unittest.TestCase):
         self.assertIsNone(state["document_index"])
         self.assertNotIn("quiz_score_old", state)
         self.assertEqual(state["multi_chat"], [])
-        self.assertTrue(state["_reset_workspace_mode"])
         state["fmm"].clear_all.assert_called_once()
 
     def test_removing_one_upload_retains_only_the_other_document(self):
