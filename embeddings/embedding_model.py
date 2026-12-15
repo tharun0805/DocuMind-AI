@@ -1,5 +1,6 @@
 import os
 import threading
+from pathlib import Path
 from loguru import logger
 
 os.environ["TRANSFORMERS_VERBOSITY"]        = "error"
@@ -22,14 +23,17 @@ def get_embedding_model():
             if _model is None:
                 logger.debug("Loading embedding model...")
                 from langchain_huggingface import HuggingFaceEmbeddings
+                cache = Path(".cache/embeddings")
+                snapshots = cache / "models--sentence-transformers--all-MiniLM-L6-v2" / "snapshots"
+                local = next((path for path in snapshots.glob("*") if (path / "modules.json").exists() and (path / "model.safetensors").exists()), None)
                 _model = HuggingFaceEmbeddings(
-                    model_name="sentence-transformers/all-MiniLM-L6-v2",
+                    model_name=str(local) if local else "sentence-transformers/all-MiniLM-L6-v2",
                     model_kwargs={"device": "cpu"},
                     encode_kwargs={
                         "normalize_embeddings": True,
                         "batch_size": 64,
                     },
-                    cache_folder=".cache/embeddings",
+                    cache_folder=str(cache),
                 )
                 logger.debug("Embedding model ready")
     return _model

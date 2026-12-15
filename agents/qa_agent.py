@@ -1,7 +1,35 @@
 ﻿import time
-from langchain_core.prompts import PromptTemplate
 from loguru import logger
-from utils.llm_provider import get_shared_llm
+from utils.llm_provider import LLMServiceError, invoke_with_fallback
+
+
+def stream_answer(question: str, context: str, chat_history: str = "", answer_mode: str = "detailed"):
+    """Stream a grounded answer for ordinary document questions."""
+    from utils.llm_provider import stream_with_fallback
+
+    style = {
+        "detailed": "Explain clearly with relevant detail.",
+        "quick": "Answer in 2-4 direct sentences.",
+        "bullet": "Use concise bullets with concrete facts.",
+        "beginner": "Use everyday language and explain technical terms.",
+        "executive": "Give key facts and implications briefly.",
+        "table": "Use a markdown table only if the information supports it.",
+    }.get(answer_mode, "Explain clearly with relevant detail.")
+    prompt = (
+        "You are a careful document analyst. Use the document excerpts as the source of factual claims. "
+        "Use the recent conversation to resolve short follow-ups and refer to your previous answer when relevant. "
+        "Start with the direct answer. For a simple question, use one short paragraph. "
+        "For a complex question, use short paragraphs or bullets only when they improve clarity. "
+        "Avoid title headings, generic introductions, repeated conclusions, unrelated charts, and unsolicited follow-up questions. "
+        "If the excerpts do not support an answer, state that plainly and identify what is missing. "
+        "If CURRENT INTERACTIVE QUIZ STATE is present and the user asks about the quiz or score, "
+        "use its checked results as authoritative. Report the exact score and suggest specific topics "
+        "from missed questions. Never claim you cannot see the quiz when this state is present. "
+        "Do not invent numbers, methods, citations, or conclusions. "
+        f"Response style: {style}\n\nDOCUMENT EXCERPTS:\n{context[:10000]}\n\n"
+        f"RECENT CONVERSATION:\n{chat_history[:6500]}\n\nUSER QUESTION: {question}\n\nANSWER:"
+    )
+    yield from stream_with_fallback(prompt, temp=0.2)
 
 
 def generate_answer(
@@ -75,43 +103,17 @@ RULES:
 
 ANSWER:"""
 
-    for attempt in range(3):
-        try:
-            llm    = get_shared_llm(temperature=0.1)
-            prompt = PromptTemplate(
-                input_variables=["context", "question", "mode_text",
-                                 "history_block", "followup_note"],
-                template=tpl,
-            )
-            result = (prompt | llm).invoke({
-                "context":       effective_context[:7000],
-                "question":      question,
-                "mode_text":     mode_text,
-                "history_block": history_block,
-                "followup_note": followup_note,
-            })
-            answer = (result.content.strip()
-                      if hasattr(result, "content") else str(result).strip())
-            if not answer:
-                raise ValueError("empty")
+    try:
+        answer = invoke_with_fallback(tpl, {
+            "context": effective_context[:7000],
+            "question": question,
+            "mode_text": mode_text,
+            "history_block": history_block,
+            "followup_note": followup_note,
+        }, temp=0.1)
+    except LLMServiceError as exc:
+        return {"answer": str(exc), "evidence": [], "mode": answer_mode}
 
-            chunks   = effective_context.split("\n\n---\n\n")
-            evidence = [c.strip() for c in chunks if len(c.strip()) > 80][:4]
-            return {"answer": answer, "evidence": evidence, "mode": answer_mode}
-
-        except Exception as e:
-            err = str(e)
-            if "429" in err or "RESOURCE_EXHAUSTED" in err or "rate_limit" in err.lower():
-                wait = 30 * (attempt + 1)
-                logger.warning(f"Rate limit — waiting {wait}s")
-                time.sleep(wait)
-            else:
-                logger.error(f"QA error: {e}")
-                if attempt == 2:
-                    break
-
-    return {
-        "answer": "The AI service is temporarily busy. Please try again.",
-        "evidence": [],
-        "mode": answer_mode,
-    }
+    chunks = effective_context.split("\n\n---\n\n")
+    evidence = [c.strip() for c in chunks if len(c.strip()) > 80][:4]
+    return {"answer": answer, "evidence": evidence, "mode": answer_mode}

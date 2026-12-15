@@ -15,6 +15,8 @@ class AgentState(TypedDict):
     doc_text:     str
     evidence:     list
     answer_mode:  str
+    document_index: object
+    history_messages: list
 
 
 def _intent_node(state: AgentState) -> AgentState:
@@ -30,8 +32,9 @@ def _planner_node(state: AgentState) -> AgentState:
 
 
 def _retriever_node(state: AgentState) -> AgentState:
-    from agents.retriever_agent import retrieve_context
-    state["context"] = retrieve_context(state["question"])
+    from agents.retriever_agent import contextualize_query, retrieve_context
+    query = contextualize_query(state["question"], state.get("history_messages"))
+    state["context"] = retrieve_context(query, document_index=state.get("document_index"))
     return state
 
 
@@ -61,7 +64,7 @@ def _dataframe_node(state: AgentState) -> AgentState:
         # Fallback to retrieval
         from agents.retriever_agent import retrieve_context
         from agents.qa_agent import generate_answer
-        ctx    = retrieve_context(state["question"])
+        ctx    = retrieve_context(state["question"], document_index=state.get("document_index"))
         result = generate_answer(
             question=state["question"], context=ctx,
             chat_history=state["chat_history"],
@@ -111,18 +114,24 @@ def run_workflow(
     file_path: str = "",
     answer_mode: str = "detailed",
     doc_text: str = "",
+    document_index=None,
 ) -> dict:
     logger.debug(f"Workflow: {question[:60]}")
     app = _get_app()
 
     chat_history = ""
     if memory and not memory.is_empty():
-        chat_history = memory.get_history_as_text()
+        import inspect
+        history_method = memory.get_history_as_text
+        chat_history = (history_method(question)
+                        if "question" in inspect.signature(history_method).parameters
+                        else history_method())
 
     initial = AgentState(
         question=question, intent="", route="", context="", answer="",
         chat_history=chat_history, file_path=file_path, doc_text=doc_text,
-        evidence=[], answer_mode=answer_mode,
+        evidence=[], answer_mode=answer_mode, document_index=document_index,
+        history_messages=memory.get_history() if memory else [],
     )
 
     try:

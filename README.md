@@ -2,7 +2,7 @@
 
 **Intelligent Document Intelligence Platform**
 
-Upload any document. Ask anything in plain English. Get instant AI-powered answers, charts, quizzes, and knowledge — all private.
+Upload a document, ask questions in plain English, and create answers, charts, and quizzes. AI requests send relevant document text to the configured Groq or Google provider.
 
 **Live Demo:** https://documind-ai.streamlit.app
 
@@ -38,11 +38,13 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 - Export — say "export as PDF" to download your answer
 
 **Other Features**
-- Read Aloud — browser text-to-speech on every answer
-- Smart Prompts — auto-generated questions from your document
-- Stop Button — cancel a query mid-processing
+- Streaming answers for ordinary document questions
+- Listen to answer — browser text-to-speech on every answer, including earlier replies
+- Voice questions from the microphone in the chat input; transcription uses Groq or Google speech recognition
+- Document-specific suggested questions generated once in the background
+- Source passages attached to each grounded answer
 - Multi-document query and comparison
-- Session memory — remembers conversation context
+- Document-scoped session memory — keeps each document's chat while the browser session is open
 
 ---
 
@@ -51,7 +53,7 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 | Component | Technology |
 |-----------|-----------|
 | Interface | Streamlit |
-| Primary LLM | Groq LLaMA 3.3 70B |
+| Primary LLM | Groq GPT OSS 20B (configurable with `GROQ_MODEL`) |
 | Fallback LLM | Google Gemini 2.5 Flash |
 | Embeddings | sentence-transformers all-MiniLM-L6-v2 |
 | Vector Search | FAISS |
@@ -115,6 +117,7 @@ Open the `.env` file and add your API keys:
 ```
 GOOGLE_API_KEY=paste_your_google_key_here
 GROQ_API_KEY=paste_your_groq_key_here
+GROQ_MODEL=openai/gpt-oss-20b
 ```
 
 ### 5. Cache the embedding model (recommended)
@@ -228,11 +231,10 @@ Type your question in the chat box at the bottom and press Enter.
 | `identify risks` | Lists all risks mentioned |
 
 ### Working with multiple documents
-1. Process your first document
-2. Upload a second file using the **Add Document** button in the sidebar
-3. Use the **Multi-Document Panel** that appears to:
-   - Ask a question across all documents at once
-   - Compare all documents side by side
+1. Upload and process at least two files.
+2. Select **Open multi-document chat** in the sidebar. This opens a separate conversation on the main screen.
+3. Type a question or use the microphone. Select **Compare documents** for a comparison.
+4. Select **Back to document chat** in the sidebar to return to the current document's conversation.
 
 ---
 
@@ -297,6 +299,7 @@ DocuMind-AI/
 | Variable | Required | Where to get it |
 |----------|----------|----------------|
 | `GROQ_API_KEY` | Recommended | https://console.groq.com |
+| `GROQ_MODEL` | Optional | Defaults to `openai/gpt-oss-20b` |
 | `GOOGLE_API_KEY` | Required | https://aistudio.google.com/app/apikey |
 
 Groq is recommended because it is 10x faster than Gemini on the free tier. If Groq is not set, the app automatically uses Gemini as a fallback.
