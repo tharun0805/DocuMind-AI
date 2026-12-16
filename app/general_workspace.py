@@ -7,6 +7,8 @@ from html import escape
 import streamlit as st
 
 from app import general_service as service
+from app import skill_registry
+from app import skills_ui
 from app import workspace_store as store
 
 
@@ -30,7 +32,8 @@ def _initialize():
     defaults = {"general_chat_id": None, "general_page": "chat", "general_provider": "Auto",
                 "general_web": False, "general_mode": "Auto", "general_audience": "General",
                 "general_depth": "Balanced", "general_save_history": False,
-                "general_session_chat": [], "general_session_title": "New chat"}
+                "general_session_chat": [], "general_session_title": "New chat",
+                "general_skill_selection": "Auto"}
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
@@ -74,6 +77,9 @@ def _sidebar():
             st.rerun()
         if c2.button("Memory & notes", use_container_width=True):
             st.session_state.general_page = "notes"
+            st.rerun()
+        if st.button("Skills", use_container_width=True):
+            st.session_state.general_page = "skills"
             st.rerun()
         st.toggle("Web search", key="general_web", help="Keyless search; availability depends on public search services")
         st.caption("SAVED CHATS")
@@ -143,6 +149,13 @@ def _notes_page():
         st.rerun()
 
 
+def _skills_page():
+    skills_ui.render_library()
+    if st.button("Back to chat", key="skills_back"):
+        st.session_state.general_page = "chat"
+        st.rerun()
+
+
 def _settings():
     with st.popover("＋ Tools & response settings", use_container_width=True):
         st.write(f"Knowledge sources: {len(store.list_items('sources'))}")
@@ -150,6 +163,10 @@ def _settings():
             st.session_state.general_page = "sources"
             st.rerun()
         st.caption("Web search is controlled from the sidebar.")
+        skills_ui.render_picker("general_skill_selection")
+        if st.button("Manage skills", key="manage_skills"):
+            st.session_state.general_page = "skills"
+            st.rerun()
         st.selectbox("Mode", ["Auto", "Explain", "Draft", "Analyze", "Summarize"], key="general_mode")
         st.selectbox("Audience", ["General", "Beginner", "Expert", "Executive"], key="general_audience")
         st.radio("Depth", ["Fast", "Balanced", "Comprehensive"], key="general_depth", horizontal=True)
@@ -192,6 +209,8 @@ def _chat_page():
             st.markdown(message["content"])
             if message["role"] == "assistant":
                 citation = json.loads(message["citations"])
+                if citation.get("skill"):
+                    st.caption(f"Skill: {citation['skill']}")
                 if citation.get("knowledge") or citation.get("web"):
                     with st.expander("Sources"):
                         for item in citation.get("knowledge", []):
@@ -206,6 +225,7 @@ def _chat_page():
         st.session_state.general_prefill = None
     question = st.chat_input("Message DocuMind", key="general_chat_input")
     if question:
+        skill = skill_registry.select_skill(question, st.session_state.general_skill_selection)
         history = list(messages)
         if saving and not identifier:
             identifier = store.create_conversation()
@@ -225,7 +245,9 @@ def _chat_page():
                     audience=st.session_state.general_audience,
                     depth=st.session_state.general_depth,
                     use_web=st.session_state.general_web,
+                    skill=skill,
                 )
+            citations["skill"] = skill["display_name"] if skill else None
             if saving:
                 store.add_message(identifier, "assistant", response, json.dumps(citations))
             else:
@@ -246,5 +268,7 @@ def render():
         _sources_page()
     elif page == "notes":
         _notes_page()
+    elif page == "skills":
+        _skills_page()
     else:
         _chat_page()

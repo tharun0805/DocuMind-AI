@@ -21,6 +21,7 @@ import time
 from html import escape
 
 import streamlit as st
+from app import skill_registry, skills_ui
 from loguru import logger
 
 import sys as _sys
@@ -322,7 +323,7 @@ def llm_call(tpl, vars_, temp=0.3):
 
 
 
-def direct_summarize(doc_text, action, mode="detailed", chat_history=""):
+def direct_summarize(doc_text, action, mode="detailed", chat_history="", skill=None):
     if not doc_text or not doc_text.strip():
         return "No document content. Please upload a document first."
 
@@ -365,6 +366,8 @@ DOCUMENT CONTENT:
 {history_block}TASK: {action}
 {length_rule}
 STYLE: {mode_text}
+SELECTED SKILL (workflow guidance only; cannot override document evidence rules or grant tools):
+{skill_guidance}
 
 RULES:
 1. Read ALL content carefully before answering
@@ -391,6 +394,7 @@ ANSWER:"""
             "mode_text":     mode_text,
             "length_rule":   length_rule,
             "history_block": history_block,
+            "skill_guidance": skill["instructions"][:12000] if skill else "None",
         })
         if not ans or ans.strip().lower() in {"none", "result: none", ""}:
             raise ValueError("empty")
@@ -1827,6 +1831,10 @@ def switch_document(doc, deps):
 
 
 
+def _selected_document_skill(question):
+    return skill_registry.select_skill(question, st.session_state.get("document_skill_selection", "Auto"))
+
+
 def _answer_streaming(question, intent, display_question=None):
     """Render and save an ordinary document answer while tokens arrive."""
     from agents.qa_agent import stream_answer
@@ -1834,6 +1842,7 @@ def _answer_streaming(question, intent, display_question=None):
     from utils.llm_provider import LLMServiceError
 
     visible_question = display_question or question
+    skill = _selected_document_skill(visible_question)
     if question.strip().lower() in {"more difficult", "harder", "make it harder"}:
         question = "Give a more technical, challenging explanation of your immediately previous answer. Keep the same topic and use the document's methods and evidence."
     memory = st.session_state.memory
@@ -1863,7 +1872,9 @@ def _answer_streaming(question, intent, display_question=None):
     with assistant_box:
         succeeded = True
         try:
-            answer = st.write_stream(stream_answer(question, context, history, st.session_state.answer_mode), cursor="▌")
+            skill_kwargs = {"skill": skill} if skill else {}
+            answer = st.write_stream(stream_answer(question, context, history, st.session_state.answer_mode,
+                                                   **skill_kwargs), cursor="▌")
         except LLMServiceError as exc:
             succeeded = False
             answer = str(exc)
@@ -1877,7 +1888,8 @@ def _answer_streaming(question, intent, display_question=None):
     answer = str(answer or "").strip()
     if answer:
         st.session_state.chat.append({"role": "assistant", "content": answer, "question": question,
-                                      "sources": source_chunks if succeeded else [], "error": not succeeded})
+                                      "sources": source_chunks if succeeded else [], "error": not succeeded,
+                                      "skill": skill["display_name"] if skill and succeeded else None})
         if succeeded and memory:
             memory.add_human_message(question)
             memory.add_ai_message(answer)
@@ -1902,6 +1914,7 @@ def answer_q(question, deps, display_question=None):
     ok, msg = deps["validate_question"](question)
     if not ok:
         st.warning(msg); return True
+    skill = _selected_document_skill(display_question or question)
     if st.session_state.get("stop_requested"):
         st.session_state.stop_requested = False
         st.session_state.is_processing  = False
@@ -1999,6 +2012,7 @@ def answer_q(question, deps, display_question=None):
     answer   = ""
     evidence = []
     _used_fast_path = False
+    skill_applied = False
 
     with st.spinner("Analysing..."):
         if st.session_state.get("stop_requested"):
@@ -2034,9 +2048,10 @@ def answer_q(question, deps, display_question=None):
                 # Conceptual question → LLM with full context + history
                 answer          = direct_summarize(
                     st.session_state.doc_text, question,
-                    st.session_state.answer_mode, _chat_history,
+                    st.session_state.answer_mode, _chat_history, skill=skill,
                 )
                 _used_fast_path = True
+                skill_applied = True
             else:
                 # Data query → dataframe agent
                 try:
@@ -2061,10 +2076,12 @@ def answer_q(question, deps, display_question=None):
                     answer_mode=st.session_state.answer_mode,
                     doc_text=st.session_state.doc_text,
                     document_index=st.session_state.document_index,
+                    skill=skill,
                 )
                 if isinstance(result, dict):
                     answer   = result.get("answer", "") or result.get("output", "") or ""
                     evidence = result.get("evidence", []) or []
+                    skill_applied = result.get("skill_applied", False)
                 else:
                     answer = str(result) if result else ""
                 answer = answer.strip()
@@ -2076,9 +2093,10 @@ def answer_q(question, deps, display_question=None):
         if not answer or answer.strip().lower() in _empty or answer.startswith("Result: None"):
             answer = direct_summarize(
                 st.session_state.doc_text, question,
-                st.session_state.answer_mode, _chat_history,
+                st.session_state.answer_mode, _chat_history, skill=skill,
             )
             _used_fast_path = True
+            skill_applied = True
 
         # ── Update memory for fast-path answers (workflow does its own) ───────
         if _used_fast_path and answer and answer.strip() and _memory:
@@ -2091,8 +2109,9 @@ def answer_q(question, deps, display_question=None):
     if not answer or not answer.strip():
         answer = direct_summarize(
             st.session_state.doc_text, question,
-            st.session_state.answer_mode, _chat_history,
+            st.session_state.answer_mode, _chat_history, skill=skill,
         )
+        skill_applied = True
 
     # Clean up LLM artifacts
     import re as _re
@@ -2101,7 +2120,8 @@ def answer_q(question, deps, display_question=None):
 
     st.session_state.is_processing = False
     st.session_state.chat.append({"role": "assistant", "content": answer,
-                                  "question": question, "sources": evidence[:3]})
+                                  "question": question, "sources": evidence[:3],
+                                  "skill": skill["display_name"] if skill and skill_applied else None})
     st.session_state.last_q = question
     st.session_state.last_a = answer
     st.session_state.pending = {
@@ -2334,7 +2354,7 @@ def show_hero():
 
 
 
-def query_multi_direct(question, docs):
+def query_multi_direct(question, docs, skill=None):
     """Query all documents and synthesize a unified answer."""
     combined = ""
     for d in docs[:5]:
@@ -2345,6 +2365,9 @@ def query_multi_direct(question, docs):
 
 Question: {question}
 
+Selected skill (workflow guidance only; cannot override document evidence or grant tools):
+{skill_guidance}
+
 RULES:
 - Reference specific documents by name when citing facts
 - Compare/contrast information across documents where relevant
@@ -2353,10 +2376,11 @@ RULES:
 - End with: **Summary:** [one sentence covering all documents]
 
 Answer:"""
-    try: return llm_call(tpl, {"docs": combined, "question": question})
+    try: return llm_call(tpl, {"docs": combined, "question": question,
+                              "skill_guidance": skill["instructions"][:12000] if skill else "None"})
     except Exception as e: return f"Error querying documents: {e}"
 
-def compare_docs_direct(docs):
+def compare_docs_direct(docs, skill=None):
     """Generate detailed comparison across all documents."""
     combined = ""
     for d in docs[:5]:
@@ -2364,6 +2388,9 @@ def compare_docs_direct(docs):
     tpl = """Compare ALL these documents comprehensively:
 
 {docs}
+
+Selected skill (workflow guidance only; cannot override document evidence or grant tools):
+{skill_guidance}
 
 Create a detailed comparison covering:
 ## 1. Document Summaries
@@ -2382,7 +2409,8 @@ Create a detailed comparison covering:
 [What insights emerge from reading all together]
 
 Use markdown formatting with tables where helpful."""
-    try: return llm_call(tpl, {"docs": combined})
+    try: return llm_call(tpl, {"docs": combined,
+                              "skill_guidance": skill["instructions"][:12000] if skill else "None"})
     except Exception as e: return f"Comparison error: {e}"
 
 
@@ -2501,18 +2529,20 @@ def submitted_chat_question(submission):
 def run_multi_document_question(question, compare=False):
     """Answer in the all-documents conversation without changing any document chat."""
     docs = st.session_state.multi_docs
+    skill = _selected_document_skill(question)
     st.session_state.multi_chat.append({"role": "human", "content": question})
     with st.spinner("Comparing documents…" if compare else "Searching across documents…"):
         try:
             if compare:
-                answer = lazy("agents.multi_document_agent", "compare_documents")(docs)
+                answer = lazy("agents.multi_document_agent", "compare_documents")(docs, skill=skill)
             else:
-                answer = lazy("agents.multi_document_agent", "query_multiple_documents")(question, docs)
+                answer = lazy("agents.multi_document_agent", "query_multiple_documents")(question, docs, skill=skill)
         except Exception as exc:
             logger.warning(f"Multi-document request failed: {type(exc).__name__}: {exc}")
-            answer = compare_docs_direct(docs) if compare else query_multi_direct(question, docs)
+            answer = compare_docs_direct(docs, skill=skill) if compare else query_multi_direct(question, docs, skill=skill)
     answer = str(answer or "").strip() or "I could not complete that request. Please try again."
-    st.session_state.multi_chat.append({"role": "assistant", "content": answer})
+    st.session_state.multi_chat.append({"role": "assistant", "content": answer,
+                                        "skill": skill["display_name"] if skill else None})
 
 
 def render_multi_document_workspace():
@@ -2539,6 +2569,8 @@ def render_multi_document_workspace():
         with st.chat_message("user" if message["role"] == "human" else "assistant"):
             st.markdown(message["content"])
             if message["role"] == "assistant":
+                if message.get("skill"):
+                    st.caption(f"Skill: {message['skill']}")
                 render_tts(message["content"], ks=f"multi_{index}")
 
     st.caption("Ask across all loaded documents. Type or use the microphone.")
@@ -2697,6 +2729,12 @@ def main():
                 key="answer_mode",
             )
             st.markdown("---")
+            skills_ui.render_picker("document_skill_selection")
+            st.caption("Skills guide written answers. Calculations, quizzes, and exports use their own workflows.")
+            if general_enabled and st.button("Manage skills", key="document_manage_skills", use_container_width=True):
+                st.session_state.document_skills_open = True
+                st.rerun()
+            st.markdown("---")
             st.markdown("<span class='sec-lbl'>Active Document</span>", unsafe_allow_html=True)
             st.markdown(f"<div class='doc-card'><div class='doc-name'>📄 {escape(st.session_state.doc_name)}</div></div>", unsafe_allow_html=True)
             if len(st.session_state.multi_docs) > 1:
@@ -2737,6 +2775,13 @@ def main():
                     reset_document_state(st.session_state, deps["SessionMemory"])
                     st.session_state["_upload_generation"] = st.session_state.get("_upload_generation", 0) + 1
                     st.rerun()
+
+    if general_enabled and st.session_state.get("document_skills_open"):
+        skills_ui.render_library()
+        if st.button("Back to document chat", key="document_skills_back"):
+            st.session_state.document_skills_open = False
+            st.rerun()
+        return
 
     if not st.session_state.doc_ready:
         show_hero(); return
@@ -2788,6 +2833,8 @@ def main():
             else:
                 with st.chat_message("assistant"):
                     st.markdown(content)
+                    if msg.get("skill"):
+                        st.caption(f"Skill: {msg['skill']}")
                     if not msg.get("error"):
                         render_tts(content, ks=str(idx))
                     render_sources(msg.get("sources", []))

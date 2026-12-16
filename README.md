@@ -27,6 +27,26 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 - Local data is stored in `data/workspace.sqlite3`; keep this directory private and back it up
 - New chats are session-only by default. Turn on **Save chat history** to persist them; saved chats expire after 30 days by default and can be deleted individually or all at once. Set `DOCUMIND_CHAT_RETENTION_DAYS` in `.env` to change the expiry period. Knowledge sources and notes remain saved until you remove them.
 
+**Skills for General Chat and document chat**
+- Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
+- In local mode (`DOCUMIND_ENABLE_GENERAL_WORKSPACE=true`), open **Skills** in General Chat or **Manage skills** in document chat to create, import, edit, and delete skills. Both chats use the same local library in `data/skills/`.
+- Import a UTF-8 file named `SKILL.md` (maximum 16 KB). This release reads its Markdown instructions and standard YAML metadata. It does not execute scripts, load referenced files, or grant the `allowed-tools` field any permissions.
+- Custom skills are hidden when local mode is off. Public users can select the reviewed built-in skills in document chat; user-created skills need authenticated, private storage before public release.
+
+Example `SKILL.md`:
+
+```markdown
+---
+name: meeting-brief
+description: Prepare a concise meeting brief with decisions and action owners.
+metadata:
+  documind-triggers: meeting brief, prepare meeting
+---
+# Meeting brief
+
+Summarize the goal, key decisions, owners, deadlines, and open questions.
+```
+
 For a prioritized list of production features, integrations, and deployment work, see [Product roadmap](docs/PRODUCT_ROADMAP.md).
 
 **Document Understanding**

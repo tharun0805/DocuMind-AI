@@ -23,6 +23,20 @@ class GeneralWorkspaceTests(unittest.TestCase):
             self.assertEqual(app.chat_input[0].key, "general_chat_input")
             self.assertTrue(any("How can I help?" in item.value for item in app.markdown))
 
+    def test_skills_screen_is_available_from_general_chat(self):
+        def run_app():
+            from app import main as app_main
+            app_main.main()
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true", "DOCUMIND_DATA_DIR": temp}), patch.object(
+            workspace_store, "DB_PATH", Path(temp) / "workspace.sqlite3"
+        ):
+            app = AppTest.from_function(run_app, default_timeout=30).run()
+            next(item for item in app.button if item.label == "Skills").click().run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(app.session_state.general_page, "skills")
+            self.assertTrue(any(item.label == "Import a SKILL.md file" for item in app.get("file_uploader")))
+
     def test_conversation_persistence_and_search(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "workspace.sqlite3"

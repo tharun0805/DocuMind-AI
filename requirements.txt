@@ -19,6 +19,7 @@ numpy
 streamlit
 loguru
 python-dotenv
+PyYAML>=6.0.2
 tiktoken
 langchain-huggingface
 youtube-search-python

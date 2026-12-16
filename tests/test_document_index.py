@@ -37,6 +37,15 @@ class DocumentIndexIsolationTests(unittest.TestCase):
         self.assertIn("beta", second_answer)
         self.assertNotIn("alpha", second_answer)
 
+    def test_workflow_passes_selected_skill_to_document_answer(self):
+        from graph.workflow import run_workflow
+
+        skill = {"id": "evidence-summary", "instructions": "State the key findings."}
+        index = DocumentIndex(["The report identifies three findings."], enable_vector=False)
+        with patch("agents.qa_agent.generate_answer", return_value={"answer": "Three findings.", "evidence": []}) as answer:
+            run_workflow("What does the report say?", document_index=index, skill=skill)
+        self.assertEqual(answer.call_args.kwargs["skill"], skill)
+
 
 if __name__ == "__main__":
     unittest.main()

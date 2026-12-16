@@ -1,4 +1,5 @@
 import unittest
+import os
 from types import SimpleNamespace
 from contextlib import nullcontext
 from unittest.mock import patch
@@ -12,6 +13,31 @@ def run_workspace():
 
 
 class WorkspaceSmokeTests(unittest.TestCase):
+    def test_document_chat_can_open_shared_skills_library_locally(self):
+        from app import main as app_main
+        from memory.file_memory_manager import FileMemoryManager
+        from memory.session_memory import SessionMemory
+
+        document = {"name": "sample.pdf", "path": "sample.pdf", "text": "The report has findings.",
+                    "index": object(), "chat": [], "quiz_store": {}, "prompts": []}
+        app = AppTest.from_function(run_workspace, default_timeout=30)
+        app.session_state.doc_ready = True
+        app.session_state.doc_name = document["name"]
+        app.session_state.doc_text = document["text"]
+        app.session_state.file_path = document["path"]
+        app.session_state.document_index = document["index"]
+        app.session_state.multi_docs = [document]
+        app.session_state.memory = SessionMemory()
+        app.session_state.fmm = FileMemoryManager()
+        with patch.dict(os.environ, {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}), \
+             patch.object(app_main, "_reconcile_uploaded_documents", return_value=None):
+            app.run()
+            self.assertEqual(app.selectbox[1].label, "Skill")
+            app.button(key="document_manage_skills").click().run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertTrue(app.session_state.document_skills_open)
+        self.assertTrue(any(item.label == "Import a SKILL.md file" for item in app.get("file_uploader")))
+
     def test_sidebar_opens_separate_multi_document_chat(self):
         from app import main as app_main
         from memory.file_memory_manager import FileMemoryManager

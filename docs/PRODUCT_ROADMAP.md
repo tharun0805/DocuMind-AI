@@ -2,7 +2,7 @@
 
 ## Current implementation
 
-The existing document workspace supports PDF, DOCX, PPTX, spreadsheet, CSV, and TXT ingestion; hybrid BM25 and vector retrieval; cited document Q&A; multi-document comparison; charts, quizzes, summaries, exports, and voice input. The new general workspace adds durable local conversations and search, a managed upload library, explicit notes, Groq/Gemini selection, optional keyless web evidence, a prompt library, and response controls. It uses a local SQLite database in `data/`.
+The existing document workspace supports PDF, DOCX, PPTX, spreadsheet, CSV, and TXT ingestion; hybrid BM25 and vector retrieval; cited document Q&A; multi-document comparison; charts, quizzes, summaries, exports, and voice input. The new general workspace adds durable local conversations and search, a managed upload library, explicit notes, Groq/Gemini selection, optional keyless web evidence, a prompt library, and response controls. It uses a local SQLite database in `data/`. Both chat surfaces can select instruction-only Skills; local mode can create and import `SKILL.md` files.
 
 This release is **single-tenant local software**. The database and files are shared by everyone who can reach the server. Keep the service on loopback or behind an authenticated access layer. Do not call it a multi-user enterprise deployment until the next phase is complete.
 
