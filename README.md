@@ -19,6 +19,7 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 ## Features
 
 **General workspace (local single-user mode)**
+- Enable it on a private local deployment with `DOCUMIND_ENABLE_GENERAL_WORKSPACE=true` in `.env`. It is disabled when unset, including on public deployments.
 - Chat without a document, save and search conversations, and manage knowledge sources and notes
 - Choose Groq or Gemini; `Auto` tries Groq then Gemini
 - Opt into keyless web search for web evidence and source links shown during the active session; results depend on public search service availability

@@ -15,7 +15,7 @@ class GeneralWorkspaceTests(unittest.TestCase):
             from app import main as app_main
             app_main.main()
 
-        with tempfile.TemporaryDirectory() as temp, patch.object(
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}), patch.object(
             workspace_store, "DB_PATH", Path(temp) / "workspace.sqlite3"
         ):
             app = AppTest.from_function(run_app, default_timeout=30).run()
@@ -58,7 +58,7 @@ class GeneralWorkspaceTests(unittest.TestCase):
             from app import main as app_main
             app_main.main()
 
-        with tempfile.TemporaryDirectory() as temp, patch.object(
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}), patch.object(
             workspace_store, "DB_PATH", Path(temp) / "workspace.sqlite3"
         ), patch("app.general_service.answer", return_value=("Hello", {"knowledge": [], "web": [], "provider": "Groq"})):
             app = AppTest.from_function(run_app, default_timeout=30).run()
@@ -66,6 +66,16 @@ class GeneralWorkspaceTests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.session_state.general_session_chat), 2)
             self.assertEqual(workspace_store.list_conversations(path=Path(temp) / "workspace.sqlite3"), [])
+
+    def test_general_workspace_is_disabled_without_local_opt_in(self):
+        def run_app():
+            from app import main as app_main
+            app_main.main()
+
+        with patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}):
+            app = AppTest.from_function(run_app, default_timeout=30).run()
+            self.assertEqual(len(app.exception), 0)
+            self.assertFalse(any(widget.key == "general_chat_input" for widget in app.chat_input))
 
     def test_retrieval_preserves_source_identity(self):
         passages = general_service.retrieve("encryption keys", [
