@@ -29,9 +29,9 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 
 **Skills for General Chat and document chat**
 - Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
-- In local mode (`DOCUMIND_ENABLE_GENERAL_WORKSPACE=true`), open **Skills** in General Chat or **Manage skills** in document chat to create, import, edit, and delete skills. Both chats use the same local library in `data/skills/`.
+- Open **Skills** in General Chat or **Manage skills** in document chat to create, import, edit, and delete skills. On a private local deployment (`DOCUMIND_ENABLE_GENERAL_WORKSPACE=true`), both chats use the saved library in `data/skills/`. On the public document chat, custom skills stay in the current browser session and disappear when it ends.
 - Import a UTF-8 file named `SKILL.md` (maximum 16 KB). This release reads its Markdown instructions and standard YAML metadata. It does not execute scripts, load referenced files, or grant the `allowed-tools` field any permissions.
-- Custom skills are hidden when local mode is off. Public users can select the reviewed built-in skills in document chat; user-created skills need authenticated, private storage before public release.
+- Public document chat users can create or import session-only skills without sharing them with other visitors. Persistent personal skills on the public deployment still require authenticated, private storage.
 
 Example `SKILL.md`:
 

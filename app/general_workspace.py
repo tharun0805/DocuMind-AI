@@ -7,7 +7,6 @@ from html import escape
 import streamlit as st
 
 from app import general_service as service
-from app import skill_registry
 from app import skills_ui
 from app import workspace_store as store
 
@@ -225,7 +224,7 @@ def _chat_page():
         st.session_state.general_prefill = None
     question = st.chat_input("Message DocuMind", key="general_chat_input")
     if question:
-        skill = skill_registry.select_skill(question, st.session_state.general_skill_selection)
+        skill = skills_ui.select_skill(question, st.session_state.general_skill_selection)
         history = list(messages)
         if saving and not identifier:
             identifier = store.create_conversation()

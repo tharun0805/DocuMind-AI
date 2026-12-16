@@ -1,7 +1,8 @@
 """Instruction-only Skills for the local General Chat workspace.
 
 Skills are Markdown playbooks. This module never executes scripts or follows
-paths supplied by a skill. Public multi-user hosting needs user-scoped storage.
+paths supplied by a skill. Public custom skills are kept in Streamlit session
+state by the UI; persistent multi-user storage needs user-scoped records.
 """
 
 import os
@@ -93,11 +94,15 @@ def list_skills():
 
 def save_skill(raw):
     """Install a user-supplied SKILL.md as inert Markdown only."""
-    if not isinstance(raw, str):
-        raise ValueError("Skill content must be text")
-    skill = _parse(raw, builtin=False)
+    skill = parse_skill(raw)
     _write_skill(skill, overwrite=False)
     return skill
+
+
+def parse_skill(raw):
+    if not isinstance(raw, str):
+        raise ValueError("Skill content must be text")
+    return _parse(raw, builtin=False)
 
 
 def _write_skill(skill, *, overwrite):
@@ -141,6 +146,10 @@ def replace_skill(slug, raw):
 
 
 def create_skill(name, description, instructions, triggers=""):
+    return save_skill(build_skill(name, description, instructions, triggers)["raw"])
+
+
+def build_skill(name, description, instructions, triggers=""):
     for value in (name, description, triggers):
         if "\n" in value or "\r" in value:
             raise ValueError("Skill metadata must be on one line")
@@ -149,7 +158,7 @@ def create_skill(name, description, instructions, triggers=""):
     if triggers.strip():
         fields["metadata"] = {"documind-triggers": triggers.strip()}
     raw = "---\n" + yaml.safe_dump(fields, sort_keys=False, allow_unicode=True) + "---\n" + instructions.strip() + "\n"
-    return save_skill(raw)
+    return parse_skill(raw)
 
 
 def delete_skill(slug):

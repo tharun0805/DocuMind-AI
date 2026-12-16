@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import general_service, skill_registry
+from streamlit.testing.v1 import AppTest
 
 
 class SkillRegistryTests(unittest.TestCase):
@@ -59,6 +60,24 @@ class SkillRegistryTests(unittest.TestCase):
                 self.assertNotIn("private-notes", skill_registry.list_skills())
                 self.assertIsNone(skill_registry.select_skill("private notes"))
                 self.assertIn("evidence-summary", skill_registry.list_skills())
+
+    def test_public_custom_skill_is_isolated_to_one_browser_session(self):
+        def run_app():
+            import streamlit as st
+            from app import skills_ui
+
+            if st.button("Install session skill"):
+                skills_ui._install("---\nname: personal-brief\ndescription: Prepare a personal brief.\n---\nUse three bullets.\n")
+            skills_ui.render_picker("session_skill_selection")
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp, "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}):
+            first = AppTest.from_function(run_app).run()
+            first.button[0].click().run()
+            self.assertEqual(len(first.exception), 0)
+            self.assertIn("Personal Brief", first.selectbox[0].options)
+            second = AppTest.from_function(run_app).run()
+            self.assertNotIn("Personal Brief", second.selectbox[0].options)
+            self.assertEqual(list(Path(temp).rglob("SKILL.md")), [])
 
     def test_selected_skill_reaches_provider_as_instructions(self):
         skill = skill_registry.list_skills()["decision-brief"]

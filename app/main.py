@@ -21,7 +21,7 @@ import time
 from html import escape
 
 import streamlit as st
-from app import skill_registry, skills_ui
+from app import skills_ui
 from loguru import logger
 
 import sys as _sys
@@ -1832,7 +1832,7 @@ def switch_document(doc, deps):
 
 
 def _selected_document_skill(question):
-    return skill_registry.select_skill(question, st.session_state.get("document_skill_selection", "Auto"))
+    return skills_ui.select_skill(question, st.session_state.get("document_skill_selection", "Auto"))
 
 
 def _answer_streaming(question, intent, display_question=None):
@@ -2731,7 +2731,7 @@ def main():
             st.markdown("---")
             skills_ui.render_picker("document_skill_selection")
             st.caption("Skills guide written answers. Calculations, quizzes, and exports use their own workflows.")
-            if general_enabled and st.button("Manage skills", key="document_manage_skills", use_container_width=True):
+            if st.button("Manage skills", key="document_manage_skills", use_container_width=True):
                 st.session_state.document_skills_open = True
                 st.rerun()
             st.markdown("---")
@@ -2776,7 +2776,7 @@ def main():
                     st.session_state["_upload_generation"] = st.session_state.get("_upload_generation", 0) + 1
                     st.rerun()
 
-    if general_enabled and st.session_state.get("document_skills_open"):
+    if st.session_state.get("document_skills_open"):
         skills_ui.render_library()
         if st.button("Back to document chat", key="document_skills_back"):
             st.session_state.document_skills_open = False
