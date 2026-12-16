@@ -8,6 +8,7 @@ __pycache__/
 .ruff_cache/
 .cache/
 vector_db/
+data/
 logs/
 sample_data/
 output.xlsx

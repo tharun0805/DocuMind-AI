@@ -18,6 +18,17 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 
 ## Features
 
+**General workspace (local single-user mode)**
+- Enable it on a private local deployment with `DOCUMIND_ENABLE_GENERAL_WORKSPACE=true` in `.env`. It is disabled when unset, including on public deployments.
+- Chat without a document, save and search conversations, and manage knowledge sources and notes
+- Choose Groq or Gemini; `Auto` tries Groq then Gemini
+- Opt into keyless web search for web evidence and source links shown during the active session; results depend on public search service availability
+- Use response mode, audience, and depth controls, plus starter prompts
+- Local data is stored in `data/workspace.sqlite3`; keep this directory private and back it up
+- New chats are session-only by default. Turn on **Save chat history** to persist them; saved chats expire after 30 days by default and can be deleted individually or all at once. Set `DOCUMIND_CHAT_RETENTION_DAYS` in `.env` to change the expiry period. Knowledge sources and notes remain saved until you remove them.
+
+For a prioritized list of production features, integrations, and deployment work, see [Product roadmap](docs/PRODUCT_ROADMAP.md).
+
 **Document Understanding**
 - Upload PDF, DOCX, PPTX, XLSX, CSV, or TXT files
 - Supports multiple documents simultaneously
@@ -177,6 +188,8 @@ docker-compose down
 ---
 
 ## Streamlit Cloud Deployment
+
+The general workspace uses one shared local database. Do not enable it on a public deployment with multiple users until authentication and workspace isolation are implemented. The Docker Compose port is bound to localhost by default.
 
 To deploy the app publicly for free:
 

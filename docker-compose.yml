@@ -12,13 +12,14 @@ services:
       dockerfile: Dockerfile
     container_name: documind-ai
     ports:
-      - "8501:8501"
+      - "127.0.0.1:8501:8501"
     env_file:
       - .env
     volumes:
       - ./logs:/app/logs
       - ./vector_db:/app/vector_db
       - ./models:/app/models
+      - ./data:/app/data
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]

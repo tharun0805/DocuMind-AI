@@ -2391,6 +2391,10 @@ Use markdown formatting with tables where helpful."""
 def _show_upload_sidebar_only():
     """Lightweight sidebar shown on hero page — zero heavy imports."""
     with st.sidebar:
+        if os.getenv("DOCUMIND_ENABLE_GENERAL_WORKSPACE", "false").lower() == "true":
+            if st.button("◈ General chat", key="open_general_chat_empty", use_container_width=True):
+                st.session_state.workspace = "general"
+                st.rerun()
         render_startup_warnings()
         st.markdown("""
 <div class='dm-logo'>
@@ -2550,6 +2554,17 @@ def render_multi_document_workspace():
 
 def main():
 
+    general_enabled = os.getenv("DOCUMIND_ENABLE_GENERAL_WORKSPACE", "false").lower() == "true"
+    if "workspace" not in st.session_state:
+        st.session_state.workspace = ("general" if general_enabled and not
+            (st.session_state.get("doc_ready") or st.session_state.get("_process_clicked")) else "document")
+    if not general_enabled and st.session_state.workspace == "general":
+        st.session_state.workspace = "document"
+    if st.session_state.workspace == "general":
+        from app.general_workspace import render
+        render()
+        return
+
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown(SIDEBAR_CSS, unsafe_allow_html=True)
     from app.ui_styles import WORKSPACE_CSS
@@ -2596,6 +2611,10 @@ def main():
                     st.rerun()
 
     with st.sidebar:
+        if general_enabled:
+            if st.button("◈ General chat", key="open_general_chat", use_container_width=True):
+                st.session_state.workspace = "general"
+                st.rerun()
         st.markdown("""
 <div class='dm-logo'>
   <div style='flex-shrink:0;'>
