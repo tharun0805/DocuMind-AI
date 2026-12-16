@@ -2456,7 +2456,7 @@ def _show_upload_sidebar_only():
 </div>""", unsafe_allow_html=True)
         st.markdown("<span class='sec-lbl'>Upload Document(s)</span>", unsafe_allow_html=True)
         files = st.file_uploader(
-            "upload", type=["pdf","docx","pptx","ppt","xlsx","csv","txt"],
+            "upload", type=["pdf","docx","pptx","xlsx","csv","txt"],
             accept_multiple_files=True, label_visibility="collapsed",
             key=f"upload_{st.session_state.get('_upload_generation', 0)}",
         )
@@ -2678,7 +2678,7 @@ def main():
   <div><div class='dm-name'>DocuMind AI</div><div class='dm-sub'>Document Intelligence</div></div>
 </div>""", unsafe_allow_html=True)
         st.markdown("<span class='sec-lbl'>Upload Document(s)</span>", unsafe_allow_html=True)
-        files = st.file_uploader("upload", type=["pdf","docx","pptx","ppt","xlsx","csv","txt"],
+        files = st.file_uploader("upload", type=["pdf","docx","pptx","xlsx","csv","txt"],
                                   accept_multiple_files=True, label_visibility="collapsed",
                                   key=f"upload_{st.session_state.get('_upload_generation', 0)}")
         st.caption("Processed documents remain available when you switch chat modes. Use Remove or New File to clear them.")
