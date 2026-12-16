@@ -20,12 +20,11 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 
 **General workspace (local single-user mode)**
 - Enable it on a private local deployment with `DOCUMIND_ENABLE_GENERAL_WORKSPACE=true` in `.env`. It is disabled when unset, including on public deployments.
-- Chat without a document, save and search conversations, and manage knowledge sources and notes
+- Chat without a document, search this session's conversations, and manage session knowledge sources and notes
 - Choose Groq or Gemini; `Auto` tries Groq then Gemini
 - Opt into keyless web search for web evidence and source links shown during the active session; results depend on public search service availability
 - Use response mode, audience, and depth controls, plus starter prompts
-- Local data is stored in `data/workspace.sqlite3`; keep this directory private and back it up
-- New chats are session-only by default. Turn on **Save chat history** to persist them; saved chats expire after 30 days by default and can be deleted individually or all at once. Set `DOCUMIND_CHAT_RETENTION_DAYS` in `.env` to change the expiry period. Knowledge sources and notes remain saved until you remove them.
+- Chats, uploaded content, sources, notes, and generated answers stay in server memory for the active browser session. Switching between Chat and Documents keeps them available. Signing out, ending the session, or restarting the server clears them. The app does not save new chat or document content to a local database or temporary upload file.
 
 **Skills across the workspace**
 - Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
@@ -47,21 +46,22 @@ metadata:
 Summarize the goal, key decisions, owners, deadlines, and open questions.
 ```
 
-### Public workspace with saved personal data
+### Public workspace with saved personal Skills
 
-The public workspace is off until `DOCUMIND_PUBLIC_WORKSPACE=true` is set. In this mode, every visitor signs in through OpenID Connect before using either **Chat** or **Documents**. The two modes share one account and one Skills library. Saved general conversations, extracted knowledge sources, notes, and custom skills are stored in PostgreSQL under the provider's stable account ID; local SQLite and `data/skills/` are not used. Document uploads and document conversations currently remain in the signed-in browser session. The public mode takes precedence if both workspace flags are set. The older `DOCUMIND_PUBLIC_GENERAL_CHAT` flag is still recognized for existing deployments and now gates the entire app.
+The public workspace is off until `DOCUMIND_PUBLIC_WORKSPACE=true` is set. In this mode, every visitor signs in through OpenID Connect before using either **Chat** or **Documents**. The two modes share one account and one Skills library. Only custom Skills are saved under the provider's stable account ID in PostgreSQL. Chats, uploaded documents, extracted text, sources, notes, and answers stay in server memory for the active session. The public mode takes precedence if both workspace flags are set. The older `DOCUMIND_PUBLIC_GENERAL_CHAT` flag is still recognized for existing deployments and now gates the entire app.
 
-1. Create a managed PostgreSQL database with backups and a TLS connection string containing `sslmode=require` (or `verify-ca` / `verify-full`). Streamlit Community Cloud does not guarantee persistence of local files.
+1. Create a managed PostgreSQL database for custom Skills with backups and a TLS connection string containing `sslmode=require` (or `verify-ca` / `verify-full`).
 2. Create a **Web application** OAuth client in Google Cloud. Add your app's exact callback URL as an authorized redirect URI, for example `https://documind-ai.streamlit.app/oauth2callback`.
 3. Set the values from [`.streamlit/secrets.toml.example`](.streamlit/secrets.toml.example) in your deployment's secret manager. Generate a strong random `cookie_secret`. Keep the database URL, client secret, and cookie secret out of Git and chat messages.
-4. Set `DOCUMIND_PUBLIC_WORKSPACE=true` and `DOCUMIND_ENABLE_GENERAL_WORKSPACE=false` in deployment secrets. Restart the app and test both chat modes with two different Google accounts: each account must see only its own saved chats, sources, notes, and skills.
+4. Set `DOCUMIND_PUBLIC_WORKSPACE=true` and `DOCUMIND_ENABLE_GENERAL_WORKSPACE=false` in deployment secrets. Restart the app and test both chat modes with two different Google accounts: each account must see only its own saved Skills and its own session content.
 
-The app refuses public access to both modes when OIDC or a TLS PostgreSQL URL is missing. Saved general chats expire after 30 days of inactivity by default; sources, notes, and skills remain until the account removes them. Users can delete stored workspace data from the Chat sidebar. General chat model requests are limited to 50 per account per UTC day by default; set `DOCUMIND_DAILY_CHAT_LIMIT` to change this. Configure database backups and restore procedures before inviting broad public use. Persistent document conversations and a quota spanning both modes remain to be implemented.
+The app refuses public access to both modes when OIDC or a TLS PostgreSQL URL is missing. Users can delete saved Skills and any account data left by earlier versions from the Chat sidebar. General Chat requests are limited to 50 per browser session per UTC day by default; set `DOCUMIND_DAILY_CHAT_LIMIT` to change this. A server-side per-account abuse limit and a quota spanning both modes remain necessary before broad public use. Existing `data/workspace.sqlite3` files from older versions are not read or modified by this release; review and remove them separately if they contain data you no longer want.
 
 For a prioritized list of production features, integrations, and deployment work, see [Product roadmap](docs/PRODUCT_ROADMAP.md).
 
 **Document Understanding**
 - Upload PDF, DOCX, PPTX, XLSX, CSV, or TXT files
+- Uploaded files are parsed from memory and limited to 25 MB each, 10 documents and 100 MB per session. Original bytes, extracted text, and search indexes remain in that session until removed or the session ends.
 - Supports multiple documents simultaneously
 - Extracts text, tables, and structured data
 

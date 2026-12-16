@@ -38,11 +38,15 @@ class WorkspaceSmokeTests(unittest.TestCase):
             app.run()
             app.button(key="workspace_chat_document").click().run()
             self.assertEqual(app.session_state.workspace, "general")
+            with patch("app.general_service.answer", return_value=("General answer", {"knowledge": [], "web": []})):
+                app.chat_input[0].set_value("General question").run()
             app.button(key="workspace_documents_general").click().run()
         self.assertEqual(len(app.exception), 0)
         self.assertTrue(app.session_state.doc_ready)
         self.assertEqual(app.session_state.doc_name, "sample.pdf")
         self.assertEqual(app.session_state.chat, chat)
+        general_chats = app.session_state._workspace_data["messages"]
+        self.assertEqual(len(next(iter(general_chats.values()))), 2)
         self.assertTrue(any("Keep this answer" in item.value for item in app.markdown))
         with patch.dict(os.environ, {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true",
                                           "DOCUMIND_PUBLIC_WORKSPACE": "false",

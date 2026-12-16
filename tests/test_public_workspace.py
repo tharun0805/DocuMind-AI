@@ -1,6 +1,5 @@
 import hashlib
 import os
-import tempfile
 import time
 import unittest
 import uuid
@@ -8,7 +7,7 @@ from unittest.mock import patch
 
 from app import workspace_identity
 from streamlit.testing.v1 import AppTest
-from utils.validator import MAX_DOCUMENT_BYTES, validate_file
+from utils.validator import MAX_DOCUMENT_BYTES, validate_upload_bytes
 
 
 class PublicIdentityTests(unittest.TestCase):
@@ -71,13 +70,12 @@ class PublicIdentityTests(unittest.TestCase):
         self.assertEqual(len(app.chat_input), 0)
 
     def test_document_upload_limit_is_enforced_server_side(self):
-        with tempfile.NamedTemporaryFile(suffix=".pdf") as upload:
-            upload.truncate(MAX_DOCUMENT_BYTES + 1)
-            self.assertFalse(validate_file(upload.name)[0])
+        self.assertFalse(validate_upload_bytes("large.pdf", b"x" * (MAX_DOCUMENT_BYTES + 1))[0])
 
     def test_switching_accounts_clears_document_and_general_session_data(self):
         state = {"_workspace_account_id": "old", "doc_text": "private document",
-                 "general_session_chat": [{"content": "private chat"}], "skill_session_catalog": {"x": "private"}}
+                 "_workspace_data": {"conversations": {"x": "private chat"}},
+                 "skill_session_catalog": {"x": "private"}}
         with patch.dict(os.environ, {"DOCUMIND_PUBLIC_GENERAL_CHAT": "true"}), \
              patch.object(workspace_identity.st, "session_state", state), \
              patch.object(workspace_identity, "current_account_id", return_value="new"):
@@ -87,55 +85,22 @@ class PublicIdentityTests(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("DOCUMIND_TEST_DATABASE_URL"), "PostgreSQL test database not configured")
 class PostgresIsolationTests(unittest.TestCase):
-    def test_two_accounts_cannot_read_or_delete_each_others_data(self):
+    def test_only_skills_are_saved_and_accounts_are_isolated(self):
         from app.workspace_postgres import UserWorkspace
 
         dsn = os.environ["DOCUMIND_TEST_DATABASE_URL"]
         alice = UserWorkspace(hashlib.sha256(f"alice-{uuid.uuid4().hex}".encode()).hexdigest(), dsn)
         bob = UserWorkspace(hashlib.sha256(f"bob-{uuid.uuid4().hex}".encode()).hexdigest(), dsn)
-        alice_chat = alice.create_conversation()
-        bob_chat = bob.create_conversation()
-        alice.add_message(alice_chat, "user", "Alice private chat")
-        bob.add_message(bob_chat, "user", "Bob private chat")
-        alice_source = alice.add_source("alice.txt", "Alice private source")
-        bob_source = bob.add_source("bob.txt", "Bob private source")
-        alice_note = alice.add_note("Alice private note")
-        bob_note = bob.add_note("Bob private note")
         alice.save_skill_file("alice-skill", "Alice private skill")
         bob.save_skill_file("bob-skill", "Bob private skill")
-        self.assertEqual(alice.reserve_chat_request(daily_limit=1), 1)
-        with self.assertRaisesRegex(ValueError, "Daily chat limit"):
-            alice.reserve_chat_request(daily_limit=1)
-        self.assertEqual(bob.reserve_chat_request(daily_limit=1), 1)
-
-        self.assertEqual([row["id"] for row in alice.list_conversations()], [alice_chat])
-        self.assertEqual([row["id"] for row in bob.list_conversations()], [bob_chat])
-        self.assertEqual(alice.get_messages(bob_chat), [])
-        self.assertEqual(bob.get_messages(alice_chat), [])
-        self.assertEqual(alice.list_conversations("Bob private"), [])
-        self.assertEqual(bob.list_conversations("Alice private"), [])
-        self.assertEqual([row["id"] for row in alice.list_items("sources")], [alice_source])
-        self.assertEqual([row["id"] for row in bob.list_items("sources")], [bob_source])
-        self.assertEqual([row["id"] for row in alice.list_items("notes")], [alice_note])
-        self.assertEqual([row["id"] for row in bob.list_items("notes")], [bob_note])
         self.assertEqual([row["id"] for row in alice.list_skill_files()], ["alice-skill"])
         self.assertEqual([row["id"] for row in bob.list_skill_files()], ["bob-skill"])
-
-        alice.delete_conversation(bob_chat)
-        alice.delete_item("sources", bob_source)
-        alice.delete_item("notes", bob_note)
         alice.delete_skill_file("bob-skill")
-        self.assertEqual(len(bob.get_messages(bob_chat)), 1)
-        self.assertEqual(len(bob.list_items("sources")), 1)
-        self.assertEqual(len(bob.list_items("notes")), 1)
         self.assertEqual(len(bob.list_skill_files()), 1)
-        self.assertEqual(alice.clear_conversations(), 1)
-        self.assertEqual(len(bob.list_conversations()), 1)
         alice.delete_all_data()
-        self.assertEqual(alice.list_items("sources"), [])
-        self.assertEqual(alice.list_items("notes"), [])
         self.assertEqual(alice.list_skill_files(), [])
-        self.assertEqual(len(bob.list_conversations()), 1)
+        self.assertEqual([row["id"] for row in bob.list_skill_files()], ["bob-skill"])
+        bob.delete_all_data()
 
 
 if __name__ == "__main__":

@@ -1,10 +1,8 @@
 """Provider, retrieval, and web evidence for general conversations."""
 
 import json
-import os
 import re
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 
 
@@ -19,21 +17,14 @@ PROMPTS = {
 
 
 def extract_upload(upload):
-    from ingestion.document_loader import load_document
+    from ingestion.document_loader import load_document_bytes
     suffix = Path(upload.name).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise ValueError("Supported files: PDF, DOCX, PPTX, XLSX, CSV, TXT")
     data = upload.getvalue()
     if not data or len(data) > MAX_UPLOAD_BYTES:
         raise ValueError("Upload a nonempty file smaller than 15 MB")
-    with NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(data)
-        path = tmp.name
-    try:
-        text = load_document(path)
-        return str(text or "")[:500_000]
-    finally:
-        os.unlink(path)
+    return str(load_document_bytes(upload.name, data) or "")[:500_000]
 
 
 def retrieve(question, sources, limit=5):

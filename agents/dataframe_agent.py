@@ -259,11 +259,11 @@ If result is DataFrame/Series: add .to_string() at end.
 Expression only:""")
 
 
-def run_dataframe_agent(question: str, file_path: str) -> str:
+def run_dataframe_agent(question: str, file_path: str, file_bytes: bytes | None = None) -> str:
     logger.debug(f"DataFrame agent: {question[:60]}")
 
     try:
-        df = load_dataframe(file_path)
+        df = load_dataframe(file_path, file_bytes=file_bytes)
     except Exception as e:
         return f"Could not load data file: {e}"
 

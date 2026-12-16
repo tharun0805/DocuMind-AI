@@ -29,6 +29,7 @@ def reset_document_state(state, memory_factory):
         state["fmm"].clear_all()
     state["doc_ready"] = False
     state["file_path"] = ""
+    state["file_bytes"] = b""
     state["doc_name"] = ""
     state["doc_text"] = ""
     state["document_index"] = None

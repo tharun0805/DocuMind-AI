@@ -28,25 +28,17 @@ import sys as _sys
 logger.remove()
 logger.add(_sys.stderr, level="WARNING")
 
-import os as _os
-if _os.path.isdir("logs") or not _os.path.exists("logs"):
-    try:
-        _os.makedirs("logs", exist_ok=True)
-        logger.add("logs/documind.log", level="DEBUG", rotation="10 MB", retention="7 days", enqueue=True)
-    except Exception:
-        pass
-
 st.set_page_config(page_title="DocuMind AI", page_icon="DM", layout="wide", initial_sidebar_state="expanded")
 
 
 @st.cache_resource(show_spinner=False)
 def load_core():
-    from ingestion.document_loader import load_document
+    from ingestion.document_loader import load_document, load_document_bytes
     from chunking.text_chunker import chunk_text
     from graph.workflow import run_workflow
     from memory.session_memory import SessionMemory
     from memory.file_memory_manager import FileMemoryManager
-    from utils.validator import validate_file, validate_question
+    from utils.validator import validate_file, validate_question, validate_upload_bytes
 
     # Background hardcoding guard — daemon thread, never blocks the UI
     def _run_guard():
@@ -67,11 +59,13 @@ def load_core():
 
     return dict(
         load_document=load_document,
+        load_document_bytes=load_document_bytes,
         chunk_text=chunk_text,
         run_workflow=run_workflow,
         SessionMemory=SessionMemory,
         FileMemoryManager=FileMemoryManager,
         validate_file=validate_file,
+        validate_upload_bytes=validate_upload_bytes,
         validate_question=validate_question,
     )
 
@@ -169,6 +163,7 @@ def init(deps):
     simple = {
         "chat": [],
         "file_path": "",
+        "file_bytes": b"",
         "doc_ready": False,
         "doc_name": "",
         "doc_text": "",
@@ -587,7 +582,7 @@ def _smart_transform(df, instruction: str):
     return result
 
 
-def build_generated_document(doc_text, instruction, file_path=""):
+def build_generated_document(doc_text, instruction, file_path="", file_bytes=None):
     """
     Generates properly formatted downloadable documents.
     CSV/Excel → pandas direct output (proper columns).
@@ -609,7 +604,8 @@ def build_generated_document(doc_text, instruction, file_path=""):
     if file_path and ext in {".csv", ".xlsx", ".xls"}:
         try:
             import pandas as pd
-            df      = pd.read_csv(file_path) if ext == ".csv" else pd.read_excel(file_path)
+            source = io.BytesIO(file_bytes) if file_bytes is not None else file_path
+            df      = pd.read_csv(source) if ext == ".csv" else pd.read_excel(source)
             limited = df.head(record_limit) if record_limit else df
             n, total = len(limited), len(df)
             label   = f"First {n} of {total} Records" if record_limit else f"All {total} Records"
@@ -1617,13 +1613,8 @@ def _build_indexes(chunks, deps, file_ext=""):
 
 
 def process_doc(f, deps):
-    import tempfile
     import hashlib
-    from app.document_state import discard_temp_file
-
-    tmp_path = ""
     try:
-        suffix    = "." + f.name.split(".")[-1]
         raw_bytes = f.getvalue()
         file_hash = hashlib.sha256(raw_bytes).hexdigest()
         if (st.session_state.get("_doc_hash") == file_hash
@@ -1631,17 +1622,12 @@ def process_doc(f, deps):
                 and st.session_state.get("doc_ready")):
             return True
 
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            tmp.write(raw_bytes)
-            tmp_path = tmp.name
-
-        ok, msg = deps["validate_file"](tmp_path)
+        ok, msg = deps["validate_upload_bytes"](f.name, raw_bytes, st.session_state.multi_docs)
         if not ok:
-            discard_temp_file(tmp_path)
             st.error(msg)
             return False
 
-        file_ext  = os.path.splitext(tmp_path)[1].lower()
+        file_ext  = os.path.splitext(f.name)[1].lower()
 
         prog   = st.progress(0)
         status = st.empty()
@@ -1655,7 +1641,8 @@ def process_doc(f, deps):
 
         # ── PHASE 1: Read + Chunk + BM25 + Prompts (blocking, fast) ──────────────
         step(10, "Reading document...")
-        text = deps["load_document"](tmp_path)
+        from utils.validator import MAX_EXTRACTED_DOCUMENT_CHARS
+        text = deps["load_document_bytes"](f.name, raw_bytes)[:MAX_EXTRACTED_DOCUMENT_CHARS]
         step(30, f"Loaded {len(text):,} characters")
 
         step(35, "Chunking text...")
@@ -1676,7 +1663,8 @@ def process_doc(f, deps):
             if old_doc["name"] == st.session_state.get("doc_name") and old_doc["name"] != f.name:
                 old_doc["chat"] = st.session_state.chat
                 old_doc["quiz_store"] = st.session_state.quiz_store
-        st.session_state.file_path  = tmp_path
+        st.session_state.file_path  = f.name
+        st.session_state.file_bytes = raw_bytes
         st.session_state.doc_name   = f.name
         st.session_state.doc_text   = text
         st.session_state.document_index = index
@@ -1693,15 +1681,14 @@ def process_doc(f, deps):
 
         existing = [d["name"] for d in st.session_state.multi_docs]
         if f.name not in existing:
-            doc = {"name": f.name, "path": tmp_path, "text": text, "chunks": chunks, "index": index,
+            doc = {"name": f.name, "path": f.name, "bytes": raw_bytes, "text": text, "chunks": chunks, "index": index,
                    "hash": file_hash, "chat": [], "quiz_store": {}}
             _schedule_prompts(doc)
             st.session_state.multi_docs.append(doc)
         else:
             for d in st.session_state.multi_docs:
                 if d["name"] == f.name:
-                    discard_temp_file(d.get("path", ""))
-                    d.update({"path": tmp_path, "text": text, "chunks": chunks, "index": index,
+                    d.update({"path": f.name, "bytes": raw_bytes, "text": text, "chunks": chunks, "index": index,
                               "hash": file_hash, "chat": [], "quiz_store": {}})
                     _schedule_prompts(d)
 
@@ -1713,38 +1700,37 @@ def process_doc(f, deps):
         return True
 
     except Exception as e:
-        discard_temp_file(tmp_path)
         logger.error(f"process_doc: {e}")
         st.error(str(e))
         return False
 
 def process_multi_parallel(files, deps):
-    import tempfile
     import hashlib
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    from app.document_state import discard_temp_file
     prog = st.progress(0); status = st.empty(); total = len(files); done = 0; all_docs = []
     existing_docs = {d["name"]: d for d in st.session_state.multi_docs}
+    planned = list(st.session_state.multi_docs)
+    for upload in files:
+        raw = upload.getvalue()
+        ok, message = deps["validate_upload_bytes"](upload.name, raw, planned)
+        if not ok:
+            prog.empty(); status.empty(); st.error(message)
+            return 0
+        planned = [doc for doc in planned if doc["name"] != upload.name]
+        planned.append({"name": upload.name, "bytes": raw})
     def proc_one(f):
-        p = ""
         try:
             raw = f.getvalue()
             file_hash = hashlib.sha256(raw).hexdigest()
             old = existing_docs.get(f.name)
             if old and old.get("hash") == file_hash:
                 return f.name, old, None
-            suffix = "." + f.name.split(".")[-1]
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                tmp.write(raw); p = tmp.name
-            ok, msg = deps["validate_file"](p)
-            if not ok:
-                discard_temp_file(p)
-                return f.name, None, msg
-            text = deps["load_document"](p); chunks = deps["chunk_text"](text)
-            return f.name, {"name": f.name, "path": p, "text": text, "chunks": chunks,
+            from utils.validator import MAX_EXTRACTED_DOCUMENT_CHARS
+            text = deps["load_document_bytes"](f.name, raw)[:MAX_EXTRACTED_DOCUMENT_CHARS]
+            chunks = deps["chunk_text"](text)
+            return f.name, {"name": f.name, "path": f.name, "bytes": raw, "text": text, "chunks": chunks,
                             "hash": file_hash, "chat": [], "quiz_store": {}}, None
         except Exception as exc:
-            discard_temp_file(p)
             logger.warning(f"Could not process {f.name}: {exc}")
             return f.name, None, "Could not read this file."
     with ThreadPoolExecutor(max_workers=min(total, 3)) as ex:
@@ -1778,12 +1764,12 @@ def process_multi_parallel(files, deps):
                     if old["name"] == doc["name"]:
                         if old is doc:
                             break
-                        discard_temp_file(old.get("path", ""))
                         st.session_state.fmm.clear_memory(doc["name"])
                         st.session_state.multi_docs[i] = doc
                         break
         prog.progress(90); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Generating prompts...</p>", unsafe_allow_html=True)
         st.session_state.file_path = active["path"]; st.session_state.doc_name = active["name"]
+        st.session_state.file_bytes = active.get("bytes", b"")
         from app.prompt_suggestions import suggested_questions
         st.session_state.doc_text = active["text"]
         st.session_state.prompts = active["prompts"]
@@ -1813,6 +1799,7 @@ def switch_document(doc, deps):
  
     st.session_state.doc_name   = doc["name"]
     st.session_state.file_path  = doc["path"]
+    st.session_state.file_bytes = doc.get("bytes", b"")
     st.session_state.doc_text   = doc["text"]
     st.session_state.document_index = doc["index"]
     from app.prompt_suggestions import suggested_questions
@@ -1989,6 +1976,7 @@ def answer_q(question, deps, display_question=None):
                 st.session_state.chat.pop(); return
             files_dict, generated_content = build_generated_document(
                 st.session_state.doc_text, question, st.session_state.file_path,
+                st.session_state.get("file_bytes"),
             )
         st.session_state.is_processing = False
         _lm  = re.search(r'\b(\d+)\s+(?:records?|rows?)\b', question.lower())
@@ -2051,7 +2039,7 @@ def answer_q(question, deps, display_question=None):
                 # Data query → dataframe agent
                 try:
                     from agents.dataframe_agent import run_dataframe_agent
-                    df_ans = run_dataframe_agent(question, file_path)
+                    df_ans = run_dataframe_agent(question, file_path, st.session_state.get("file_bytes"))
                     _bad   = {"", "none", "n/a", "could not compute"}
                     if (df_ans and df_ans.strip()
                             and df_ans.strip().lower() not in _bad
@@ -2068,6 +2056,7 @@ def answer_q(question, deps, display_question=None):
                     question=question,
                     memory=_memory,                       # workflow reads + writes memory
                     file_path=file_path,
+                    file_bytes=st.session_state.get("file_bytes"),
                     answer_mode=st.session_state.answer_mode,
                     doc_text=st.session_state.doc_text,
                     document_index=st.session_state.document_index,
@@ -2190,7 +2179,8 @@ def render_pending(p):
             if _k not in st.session_state:
                 with st.spinner("Generating document..."):
                     st.session_state[_k], _ = build_generated_document(
-                        st.session_state.doc_text, question, st.session_state.file_path
+                        st.session_state.doc_text, question, st.session_state.file_path,
+                        st.session_state.get("file_bytes"),
                     )
             files_dict = st.session_state[_k]
 

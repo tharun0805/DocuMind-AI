@@ -5,7 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app import general_service, workspace_store
+from app import general_service
+from app.session_workspace import SessionWorkspace
 from streamlit.testing.v1 import AppTest
 
 
@@ -15,9 +16,7 @@ class GeneralWorkspaceTests(unittest.TestCase):
             from app import main as app_main
             app_main.main()
 
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}), patch.object(
-            workspace_store, "DB_PATH", Path(temp) / "workspace.sqlite3"
-        ):
+        with patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}):
             app = AppTest.from_function(run_app, default_timeout=30).run()
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(app.chat_input[0].key, "general_chat_input")
@@ -28,9 +27,7 @@ class GeneralWorkspaceTests(unittest.TestCase):
             from app import main as app_main
             app_main.main()
 
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true", "DOCUMIND_DATA_DIR": temp}), patch.object(
-            workspace_store, "DB_PATH", Path(temp) / "workspace.sqlite3"
-        ):
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true", "DOCUMIND_DATA_DIR": temp}):
             app = AppTest.from_function(run_app, default_timeout=30).run()
             next(item for item in app.button if item.label == "Skills").click().run()
             self.assertEqual(len(app.exception), 0)
@@ -38,48 +35,40 @@ class GeneralWorkspaceTests(unittest.TestCase):
             self.assertTrue(any(item.label == "Import a SKILL.md file" for item in app.get("file_uploader")))
 
     def test_conversation_persistence_and_search(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "workspace.sqlite3"
-            workspace_store.initialize(path)
-            chat_id = workspace_store.create_conversation(path)
-            workspace_store.add_message(chat_id, "user", "How does encryption work?", path=path)
-            workspace_store.add_message(chat_id, "assistant", "It protects data.", path=path)
-            self.assertEqual(len(workspace_store.get_messages(chat_id, path)), 2)
-            self.assertEqual(workspace_store.list_conversations("encryption", path)[0]["id"], chat_id)
-            workspace_store.delete_conversation(chat_id, path)
-            self.assertEqual(workspace_store.get_messages(chat_id, path), [])
+        state = {}
+        store = SessionWorkspace(state)
+        chat_id = store.create_conversation()
+        store.add_message(chat_id, "user", "How does encryption work?")
+        store.add_message(chat_id, "assistant", "It protects data.")
+        self.assertEqual(len(SessionWorkspace(state).get_messages(chat_id)), 2)
+        self.assertEqual(store.list_conversations("encryption")[0]["id"], chat_id)
+        store.delete_conversation(chat_id)
+        self.assertEqual(store.get_messages(chat_id), [])
 
     def test_clear_and_retention_leave_sources_and_notes(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "workspace.sqlite3"
-            workspace_store.initialize(path)
-            old = workspace_store.create_conversation(path)
-            recent = workspace_store.create_conversation(path)
-            workspace_store.add_message(old, "user", "Old question", path=path)
-            workspace_store.add_source("source.txt", "Useful source", path=path)
-            workspace_store.add_note("Keep this note", path=path)
-            with workspace_store.connect(path) as db:
-                db.execute("UPDATE conversations SET updated_at='2020-01-01T00:00:00+00:00' WHERE id=?", (old,))
-            self.assertEqual(workspace_store.purge_expired_conversations(30, path), 1)
-            self.assertEqual(len(workspace_store.list_conversations(path=path)), 1)
-            self.assertEqual(workspace_store.clear_conversations(path), 1)
-            self.assertEqual(workspace_store.list_conversations(path=path), [])
-            self.assertEqual(len(workspace_store.list_items("sources", path)), 1)
-            self.assertEqual(len(workspace_store.list_items("notes", path)), 1)
+        store = SessionWorkspace({})
+        store.create_conversation()
+        store.add_source("source.txt", "Useful source")
+        store.add_note("Keep this note")
+        self.assertEqual(store.clear_conversations(), 1)
+        self.assertEqual(store.list_conversations(), [])
+        self.assertEqual(len(store.list_items("sources")), 1)
+        self.assertEqual(len(store.list_items("notes")), 1)
 
     def test_session_only_chat_does_not_write_messages(self):
         def run_app():
             from app import main as app_main
             app_main.main()
 
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}), patch.object(
-            workspace_store, "DB_PATH", Path(temp) / "workspace.sqlite3"
-        ), patch("app.general_service.answer", return_value=("Hello", {"knowledge": [], "web": [], "provider": "Groq"})):
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true", "DOCUMIND_DATA_DIR": temp}), patch("app.general_service.answer", return_value=("Hello", {"knowledge": [], "web": [], "provider": "Groq"})):
             app = AppTest.from_function(run_app, default_timeout=30).run()
             app.chat_input[0].set_value("Hi").run()
             self.assertEqual(len(app.exception), 0)
-            self.assertEqual(len(app.session_state.general_session_chat), 2)
-            self.assertEqual(workspace_store.list_conversations(path=Path(temp) / "workspace.sqlite3"), [])
+            conversations = app.session_state._workspace_data["conversations"]
+            self.assertEqual(len(conversations), 1)
+            identifier = next(iter(conversations))
+            self.assertEqual(len(app.session_state._workspace_data["messages"][identifier]), 2)
+            self.assertFalse((Path(temp) / "workspace.sqlite3").exists())
 
     def test_general_workspace_is_disabled_without_local_opt_in(self):
         def run_app():
