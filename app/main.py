@@ -201,34 +201,29 @@ def init(deps):
         st.session_state["fmm"] = deps["FileMemoryManager"]()
 
 
-def _reconcile_uploaded_documents(files, deps):
-    """Keep processed state aligned with files still present in the uploader."""
-    from app.document_state import reset_document_state, retained_documents
+def remove_document(name, deps):
+    """Remove a processed document only after the user requests it explicitly."""
+    from app.document_state import discard_temp_file, reset_document_state
 
-    if not st.session_state.get("doc_ready"):
-        return
     documents = st.session_state.get("multi_docs", [])
-    retained = retained_documents(documents, files)
-    if len(retained) == len(documents):
+    removed = next((doc for doc in documents if doc["name"] == name), None)
+    if removed is None:
         return
-    retained_names = {doc["name"] for doc in retained}
-    from app.document_state import discard_temp_file
-    for document in documents:
-        if document["name"] not in retained_names:
-            future = document.get("prompt_future")
-            if future:
-                future.cancel()
-            st.session_state.fmm.clear_memory(document["name"])
-            discard_temp_file(document.get("path", ""))
-    st.session_state.multi_docs = retained
+    future = removed.get("prompt_future")
+    if future:
+        future.cancel()
+    st.session_state.fmm.clear_memory(name)
+    discard_temp_file(removed.get("path", ""))
+    remaining = [doc for doc in documents if doc["name"] != name]
+    st.session_state.multi_docs = remaining
     st.session_state.multi_chat = []
-    if len(retained) < 2:
-        st.session_state.view_mode = "document"
-    if not retained:
+    st.session_state["_upload_generation"] = st.session_state.get("_upload_generation", 0) + 1
+    if not remaining:
         reset_document_state(st.session_state, deps["SessionMemory"])
-    elif st.session_state.doc_name not in {doc["name"] for doc in retained}:
-        switch_document(retained[0], deps)
-    st.rerun()
+    elif st.session_state.get("doc_name") == name:
+        switch_document(remaining[0], deps)
+    elif len(remaining) < 2:
+        st.session_state.view_mode = "document"
 
 
 def detect_intent(q):
@@ -2696,7 +2691,7 @@ def main():
         files = st.file_uploader("upload", type=["pdf","docx","pptx","ppt","xlsx","csv","txt"],
                                   accept_multiple_files=True, label_visibility="collapsed",
                                   key=f"upload_{st.session_state.get('_upload_generation', 0)}")
-        _reconcile_uploaded_documents(files, deps)
+        st.caption("Processed documents remain available when you switch chat modes. Use Remove or New File to clear them.")
         if files:
             for f in files:
                 st.markdown(f"<div class='doc-card'><div class='doc-name'>{escape(f.name)}</div><div class='doc-size'>{f.size/1024:.0f} KB</div></div>", unsafe_allow_html=True)
@@ -2734,6 +2729,9 @@ def main():
             st.markdown("---")
             st.markdown("<span class='sec-lbl'>Active Document</span>", unsafe_allow_html=True)
             st.markdown(f"<div class='doc-card'><div class='doc-name'>📄 {escape(st.session_state.doc_name)}</div></div>", unsafe_allow_html=True)
+            if st.button("Remove current document", key="remove_active_document", use_container_width=True):
+                remove_document(st.session_state.doc_name, deps)
+                st.rerun()
             if len(st.session_state.multi_docs) > 1:
                 st.markdown("---")
                 st.markdown("<span class='sec-lbl'>All Documents</span>", unsafe_allow_html=True)
@@ -2748,8 +2746,12 @@ def main():
                         unsafe_allow_html=True,
                     )
                     if not is_active:
-                        if st.button("Use", key=f"sw_{i}", use_container_width=True):
+                        use_col, remove_col = st.columns(2)
+                        if use_col.button("Use", key=f"sw_{i}", use_container_width=True):
                             switch_document(doc, deps)
+                            st.rerun()
+                        if remove_col.button("Remove", key=f"remove_doc_{i}", use_container_width=True):
+                            remove_document(doc["name"], deps)
                             st.rerun()
                 if st.session_state.view_mode == "multi":
                     if st.button("Back to document chat", key="close_multi_chat", width="stretch"):
