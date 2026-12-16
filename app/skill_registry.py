@@ -26,7 +26,8 @@ def custom_dir():
 def custom_skills_enabled():
     """User-created skills stay local until authenticated user storage exists."""
     return (os.getenv("DOCUMIND_ENABLE_GENERAL_WORKSPACE", "false").lower() == "true"
-            and os.getenv("DOCUMIND_PUBLIC_GENERAL_CHAT", "false").lower() != "true")
+            and os.getenv("DOCUMIND_PUBLIC_GENERAL_CHAT", "false").lower() != "true"
+            and os.getenv("DOCUMIND_PUBLIC_WORKSPACE", "false").lower() != "true")
 
 
 def _parse(raw, slug=None, *, builtin):

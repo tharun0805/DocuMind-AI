@@ -2419,10 +2419,7 @@ Use markdown formatting with tables where helpful."""
 def _show_upload_sidebar_only():
     """Lightweight sidebar shown on hero page — zero heavy imports."""
     with st.sidebar:
-        if workspace_identity.general_enabled():
-            if st.button("◈ General chat", key="open_general_chat_empty", use_container_width=True):
-                st.session_state.workspace = "general"
-                st.rerun()
+        workspace_identity.render_workspace_navigation()
         render_startup_warnings()
         st.markdown("""
 <div class='dm-logo'>
@@ -2587,6 +2584,8 @@ def render_multi_document_workspace():
 def main():
 
     workspace_identity.sync_account_session()
+    if workspace_identity.public_enabled() and not workspace_identity.guard_public_workspace():
+        return
     general_enabled = workspace_identity.general_enabled()
     if "workspace" not in st.session_state:
         st.session_state.workspace = ("general" if general_enabled and not
@@ -2644,10 +2643,7 @@ def main():
                     st.rerun()
 
     with st.sidebar:
-        if general_enabled:
-            if st.button("◈ General chat", key="open_general_chat", use_container_width=True):
-                st.session_state.workspace = "general"
-                st.rerun()
+        workspace_identity.render_workspace_navigation()
         st.markdown("""
 <div class='dm-logo'>
   <div style='flex-shrink:0;'>

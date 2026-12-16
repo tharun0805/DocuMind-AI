@@ -4,11 +4,11 @@
 
 The existing document workspace supports PDF, DOCX, PPTX, spreadsheet, CSV, and TXT ingestion; hybrid BM25 and vector retrieval; cited document Q&A; multi-document comparison; charts, quizzes, summaries, exports, and voice input. The new general workspace adds durable local conversations and search, a managed upload library, explicit notes, Groq/Gemini selection, optional keyless web evidence, a prompt library, and response controls. It uses a local SQLite database in `data/`. Both chat surfaces can select instruction-only Skills; local mode can create and import `SKILL.md` files.
 
-Private local mode still uses a single-tenant SQLite database. Optional public General Chat requires OIDC sign-in and stores each account's chats, sources, notes, and skills in tenant-scoped PostgreSQL records. The document workspace remains session-oriented. This is not yet a full organization/workspace platform: admin roles, account lifecycle automation, database backups, and production load testing remain to be completed.
+Private local mode still uses a single-tenant SQLite database. Optional public mode requires one OIDC sign-in for the entire app. Chat and Documents share navigation, account identity, and a personal Skills library. General conversations, sources, notes, and skills use account-scoped PostgreSQL records; document uploads and conversations remain session-oriented. Admin roles, account lifecycle automation, database backups, and production load testing remain to be completed.
 
 ## P0: shared deployment foundation
 
-1. Expand the public General Chat OIDC boundary to the document workspace and a backend API. Add organization/workspace membership, role-based access control, and account lifecycle management. Enforce scope in every database query and retrieval operation.
+1. Persist document conversations and their source files under the same account as general conversations. Add a backend API, organization/workspace membership, role-based access control, and account lifecycle management. Enforce scope in every database query and retrieval operation.
 2. Add versioned PostgreSQL migrations, backups, retention, and restore drills. Store uploaded originals in encrypted object storage. Extend per-account quotas and deletion workflows.
 3. Add ingestion jobs with a queue, retries, progress, cancellation, file scanning, MIME verification, OCR, and dead-letter handling. Record source version, page/slide/sheet coordinates, and content hash.
 4. Make citation IDs server generated and validate that each cited passage belongs to the active workspace and source version. Show exact evidence, not just a document name.

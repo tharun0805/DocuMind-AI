@@ -1,4 +1,4 @@
-"""Fail-closed identity boundary for public General Chat."""
+"""Shared identity boundary for the public DocuMind workspace."""
 
 import hashlib
 import os
@@ -10,7 +10,8 @@ import streamlit as st
 
 
 def public_enabled():
-    return os.getenv("DOCUMIND_PUBLIC_GENERAL_CHAT", "false").lower() == "true"
+    return (os.getenv("DOCUMIND_PUBLIC_WORKSPACE", "false").lower() == "true"
+            or os.getenv("DOCUMIND_PUBLIC_GENERAL_CHAT", "false").lower() == "true")
 
 
 def local_enabled():
@@ -93,7 +94,7 @@ def sync_account_session():
 def guard_public_workspace():
     """Render the login gate and return the verified account ID, or None."""
     if not auth_configured() or not database_url():
-        st.error("Public General Chat is not configured. Set OIDC and PostgreSQL secrets before enabling it.")
+        st.error("The public workspace is not configured. Set OIDC and PostgreSQL secrets before enabling it.")
         return None
     account_id = current_account_id()
     if account_id:
@@ -108,8 +109,27 @@ def guard_public_workspace():
         if st.button("Reset sign-in"):
             st.logout()
         return None
-    st.title("Sign in to General Chat")
-    st.write("Your saved chats, knowledge sources, notes, and skills belong to your account.")
+    st.title("Sign in to DocuMind")
+    st.write("One account gives you access to chat, documents, knowledge sources, notes, and skills.")
     if st.button("Sign in", type="primary"):
         st.login()
     return None
+
+
+def render_workspace_navigation():
+    """The same mode switch and account control in both chat views."""
+    if general_enabled():
+        st.caption("DOCUMIND WORKSPACE")
+        active = st.session_state.get("workspace", "general")
+        general, documents = st.columns(2)
+        if general.button("Chat", key=f"workspace_chat_{active}", use_container_width=True,
+                          type="primary" if active == "general" else "secondary"):
+            st.session_state.workspace = "general"
+            st.rerun()
+        if documents.button("Documents", key=f"workspace_documents_{active}", use_container_width=True,
+                            type="primary" if active == "document" else "secondary"):
+            st.session_state.workspace = "document"
+            st.rerun()
+    if public_enabled():
+        if st.button("Sign out", key="workspace_sign_out", use_container_width=True):
+            st.logout()

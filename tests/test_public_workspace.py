@@ -55,6 +55,21 @@ class PublicIdentityTests(unittest.TestCase):
         self.assertEqual(len(app.exception), 0)
         self.assertFalse(any(widget.key == "general_chat_input" for widget in app.chat_input))
 
+    def test_public_document_mode_uses_the_same_sign_in_gate(self):
+        def run_app():
+            from app.main import main
+            main()
+
+        with patch.dict(os.environ, {"DOCUMIND_PUBLIC_WORKSPACE": "true",
+                                          "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}), \
+             patch("app.workspace_identity.auth_configured", return_value=False):
+            app = AppTest.from_function(run_app, default_timeout=30)
+            app.session_state["workspace"] = "document"
+            app.run()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(len(app.file_uploader), 0)
+        self.assertEqual(len(app.chat_input), 0)
+
     def test_document_upload_limit_is_enforced_server_side(self):
         with tempfile.NamedTemporaryFile(suffix=".pdf") as upload:
             upload.truncate(MAX_DOCUMENT_BYTES + 1)

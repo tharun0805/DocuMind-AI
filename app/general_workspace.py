@@ -74,10 +74,8 @@ def _open_saved_chat(identifier):
 
 def _sidebar():
     with st.sidebar:
-        st.markdown("### ◈ DocuMind AI")
-        st.caption("General chat · Your account" if workspace_identity.public_enabled() else "General chat · Local workspace")
-        if workspace_identity.public_enabled() and st.button("Sign out", use_container_width=True):
-            st.logout()
+        st.markdown("### DocuMind AI")
+        workspace_identity.render_workspace_navigation()
         if st.button("＋ New chat", use_container_width=True, type="primary"):
             _new_chat()
             st.session_state.general_page = "chat"
@@ -125,9 +123,6 @@ def _sidebar():
                         if key.startswith("general_"):
                             del st.session_state[key]
                     st.rerun()
-        if st.button("Document workspace", use_container_width=True):
-            st.session_state.workspace = "document"
-            st.rerun()
 
 
 def _sources_page():
