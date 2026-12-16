@@ -21,7 +21,7 @@ import time
 from html import escape
 
 import streamlit as st
-from app import skills_ui
+from app import skills_ui, workspace_identity
 from loguru import logger
 
 import sys as _sys
@@ -2419,7 +2419,7 @@ Use markdown formatting with tables where helpful."""
 def _show_upload_sidebar_only():
     """Lightweight sidebar shown on hero page — zero heavy imports."""
     with st.sidebar:
-        if os.getenv("DOCUMIND_ENABLE_GENERAL_WORKSPACE", "false").lower() == "true":
+        if workspace_identity.general_enabled():
             if st.button("◈ General chat", key="open_general_chat_empty", use_container_width=True):
                 st.session_state.workspace = "general"
                 st.rerun()
@@ -2586,7 +2586,8 @@ def render_multi_document_workspace():
 
 def main():
 
-    general_enabled = os.getenv("DOCUMIND_ENABLE_GENERAL_WORKSPACE", "false").lower() == "true"
+    workspace_identity.sync_account_session()
+    general_enabled = workspace_identity.general_enabled()
     if "workspace" not in st.session_state:
         st.session_state.workspace = ("general" if general_enabled and not
             (st.session_state.get("doc_ready") or st.session_state.get("_process_clicked")) else "document")

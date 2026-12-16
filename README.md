@@ -31,7 +31,7 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 - Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
 - Open **Skills** in General Chat or **Manage skills** in document chat to create, import, edit, and delete skills. On a private local deployment (`DOCUMIND_ENABLE_GENERAL_WORKSPACE=true`), both chats use the saved library in `data/skills/`. On the public document chat, custom skills stay in the current browser session and disappear when it ends.
 - Import a UTF-8 file named `SKILL.md` (maximum 16 KB). This release reads its Markdown instructions and standard YAML metadata. It does not execute scripts, load referenced files, or grant the `allowed-tools` field any permissions.
-- Public document chat users can create or import session-only skills without sharing them with other visitors. Persistent personal skills on the public deployment still require authenticated, private storage.
+- Public document chat users can create or import session-only skills without sharing them with other visitors. Signed-in General Chat users can save personal skills to PostgreSQL; those skills also appear in document chat while they are signed in.
 
 Example `SKILL.md`:
 
@@ -46,6 +46,17 @@ metadata:
 
 Summarize the goal, key decisions, owners, deadlines, and open questions.
 ```
+
+### Public General Chat with saved personal data
+
+Public General Chat is off until `DOCUMIND_PUBLIC_GENERAL_CHAT=true` is set. In this mode, every visitor must sign in through OpenID Connect before General Chat opens. Saved chats, extracted knowledge text, notes, and custom skills are stored in PostgreSQL under the provider's stable account ID; local SQLite and `data/skills/` are not used. The public mode takes precedence if both workspace flags are set.
+
+1. Create a managed PostgreSQL database with backups and a TLS connection string containing `sslmode=require` (or `verify-ca` / `verify-full`). Streamlit Community Cloud does not guarantee persistence of local files.
+2. Create a **Web application** OAuth client in Google Cloud. Add your app's exact callback URL as an authorized redirect URI, for example `https://documind-ai.streamlit.app/oauth2callback`.
+3. Set the values from [`.streamlit/secrets.toml.example`](.streamlit/secrets.toml.example) in your deployment's secret manager. Generate a strong random `cookie_secret`. Keep the database URL, client secret, and cookie secret out of Git and chat messages.
+4. Set `DOCUMIND_PUBLIC_GENERAL_CHAT=true` and `DOCUMIND_ENABLE_GENERAL_WORKSPACE=false` in deployment secrets. Restart the app and test with two different Google accounts: each account must see only its own saved chats, sources, notes, and skills.
+
+The app refuses public General Chat when OIDC or a TLS PostgreSQL URL is missing. Saved chats expire after 30 days of inactivity by default; sources, notes, and skills remain until the account removes them. Users can delete all of their workspace data from the General Chat sidebar. Public model requests are limited to 50 per account per UTC day by default; set `DOCUMIND_DAILY_CHAT_LIMIT` to change this. Configure database backups and restore procedures before inviting broad public use.
 
 For a prioritized list of production features, integrations, and deployment work, see [Product roadmap](docs/PRODUCT_ROADMAP.md).
 

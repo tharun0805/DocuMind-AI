@@ -12,7 +12,7 @@ _SECRET_PATTERNS = [
 ]
  
 # Files/folders to skip during scanning
-_SKIP_DIRS = {"venv", ".git", "__pycache__", "node_modules", "models", "vector_db", "logs"}
+_SKIP_DIRS = {"venv", ".venv", ".git", "__pycache__", "node_modules", "models", "vector_db", "logs"}
 _SKIP_EXTS = {".pyc", ".pyo", ".pkl", ".faiss", ".bin", ".zip"}
 _SKIP_FILES = {".env", ".env.example"}
  

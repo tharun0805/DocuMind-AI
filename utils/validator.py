@@ -9,6 +9,7 @@ SUPPORTED_EXTENSIONS = {
     ".xlsx", ".xls",
     ".csv", ".txt", ".md"
 }
+MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
  
 # Prompt injection patterns to block
 _INJECTION_PATTERNS = [
@@ -51,6 +52,10 @@ def validate_file(file_path: str) -> tuple[bool, str]:
     if size == 0:
         logger.warning(f"[VALIDATOR] Empty file: {file_path}")
         return False, "The uploaded file is empty. Please upload a valid document."
+
+    if size > MAX_DOCUMENT_BYTES:
+        logger.warning(f"[VALIDATOR] File exceeds 25 MB: {path.name}")
+        return False, "The uploaded file is too large (max 25 MB)."
  
     size_mb = size / (1024 * 1024)
     logger.info(f"[VALIDATOR] File OK: {path.name} ({size_mb:.2f} MB)")
