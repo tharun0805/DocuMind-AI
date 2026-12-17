@@ -504,17 +504,14 @@ def _smart_transform(df, instruction: str):
     """
     Transform a DataFrame based on a natural language instruction.
     Fully generic — derives all column names from the uploaded file at runtime.
-    Calls assert_no_domain_leakage() to prevent domain terms creeping back in.
+    Uses only the uploaded columns and deterministic pandas operations.
 
     Handles:
       - Group score computation: "total X score" → detects X-columns dynamically
       - Column filtering: "only include col1, col2" → matches actual column names
       - Record limiting: "first N records"
     """
-    from utils.validator import assert_no_domain_leakage
     import re as _re
-
-    assert_no_domain_leakage(instruction, context="_smart_transform instruction")
 
     ql     = instruction.lower()
     result = df.copy()
@@ -754,38 +751,35 @@ Rules:
 
 def gen_quiz(doc_text, difficulty="standard"):
     """
-    Generate 5 MCQ questions that test real understanding of the document.
-    Samples full document. Options shuffled so correct answer is never always A.
+    Generate source-grounded MCQs without repeating short documents.
     """
-    import random
-
     length = len(doc_text)
-    chunk = 1000
-
-    # Sample intelligently from 4 parts of the document
-    sections = [
-        doc_text[:chunk],
-        doc_text[length // 3 : length // 3 + chunk],
-        doc_text[2 * length // 3 : 2 * length // 3 + chunk],
-        doc_text[max(0, length - chunk):]
-    ]
-    sampled = "\n\n---\n\n".join(s.strip() for s in sections if s.strip())
+    if length <= 4000:
+        sampled = doc_text
+    else:
+        chunk = min(1000, length // 4)
+        sampled = "\n\n[Excerpt from the same document]\n\n".join(
+            doc_text[start:start + chunk].strip()
+            for start in (0, length // 4, length // 2, 3 * length // 4)
+        )
 
     tpl = """You are creating a quiz to test whether someone has carefully read this document.
 
 Difficulty: {difficulty}
 For advanced difficulty, emphasize reasoning across sections and plausible distractors.
 
-Document content (sampled from throughout):
+Document content (excerpts are from one document, not separate tables):
 {text}
 
 Generate exactly 5 multiple choice questions. Each question must:
-- Test REAL understanding — not obvious or trivial facts
-- Reference a SPECIFIC detail (name, number, finding, category, result)
-  that is actually in the document above
-- Have 4 options where the wrong options are PLAUSIBLE (not obviously wrong)
-- Cover DIFFERENT sections/topics of the document
-- Range from factual recall to analytical reasoning
+- Reference a specific fact found in the supplied content.
+- Include a short EVIDENCE passage copied verbatim from the supplied content.
+- Have a CORRECT answer that appears verbatim in that EVIDENCE passage.
+- Have three complete, distinct wrong options; never use broken word fragments.
+- Never invent table, section, page, or figure numbers. Use them only if they
+  are explicitly written in the source.
+- Vary topics when the content supports it. For a short file, use fewer
+  grounded questions rather than inventing details.
 
 FORBIDDEN question types:
 - "What is the title of the document?"
@@ -796,6 +790,7 @@ FORBIDDEN question types:
 
 Use EXACTLY this format (blank line between questions):
 Q: [specific, meaningful question — 10-20 words]
+EVIDENCE: [exact continuous passage copied from the supplied content]
 CORRECT: [the correct answer from the document]
 WRONG1: [plausible but incorrect option]
 WRONG2: [plausible but incorrect option]
@@ -804,9 +799,9 @@ WRONG3: [plausible but incorrect option]
 5 questions:"""
 
     try:
-        raw = llm_call(tpl, {"text": sampled, "difficulty": difficulty}, temp=0.3)
+        raw = llm_call(tpl, {"text": sampled, "difficulty": difficulty}, temp=0)
         from app.quiz_parser import parse_quiz
-        return parse_quiz(raw)
+        return parse_quiz(raw, source_text=sampled)
 
     except Exception as e:
         logger.error(f"gen_quiz: {e}")
@@ -1738,9 +1733,9 @@ def process_multi_parallel(files, deps):
         for fut in as_completed(futs):
             nm, doc, err = fut.result(); done += 1
             prog.progress(int(done / total * 65))
-            if err: status.markdown(f"<p style='color:#fca5a5;font-size:0.82rem;'>⚠ {nm}: {err}</p>", unsafe_allow_html=True)
+            if err: status.markdown(f"<p style='color:#fca5a5;font-size:0.82rem;'>⚠ {escape(nm)}: {escape(err)}</p>", unsafe_allow_html=True)
             else:
-                status.markdown(f"<p style='color:#a5b4fc;font-size:0.82rem;'>✓ {nm}</p>", unsafe_allow_html=True)
+                status.markdown(f"<p style='color:#a5b4fc;font-size:0.82rem;'>✓ {escape(nm)}</p>", unsafe_allow_html=True)
                 all_docs.append(doc)
     if all_docs:
         if any(existing_docs.get(doc["name"]) is not doc for doc in all_docs):
