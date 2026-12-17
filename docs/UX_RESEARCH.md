@@ -18,7 +18,7 @@
 
 ## Current limits
 
-- Conversation memory lives in the current Streamlit browser session. Closing the session clears it; a persistent account or storage layer is a separate feature.
+- Conversation memory lives in the current Streamlit browser session. Closing the session clears it. Custom Skills alone persist between sessions: in local files for private deployments, or in the visitor's browser for anonymous public deployments.
 - Special outputs such as quizzes, exports, structured data queries, and multi-document comparisons still use their existing non-streaming paths.
 - Suggested questions depend on AI provider availability for their best quality. If both providers fail, section-based questions remain available.
 - Evidence is shown from retrieved text, but responses do not yet provide page-level citations into the original PDF.

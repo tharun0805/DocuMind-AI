@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>DocuMind Skills</title></head>
+<body style="margin:0;height:0;overflow:hidden">
+<script>
+  "use strict";
+  const storageKey = "documind.custom_skills.v1";
+  let appliedCommand = null;
+  let lastResponse = "";
+
+  function tellHost(type, details) {
+    window.parent.postMessage({isStreamlitMessage: true, type, ...details}, "*");
+  }
+
+  function readSkills() {
+    const contents = window.localStorage.getItem(storageKey) || "{}";
+    if (contents.length > 1_000_000) throw new Error("Browser Skill storage limit reached");
+    const saved = JSON.parse(contents);
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+      throw new Error("Saved Skills have an invalid format");
+    }
+    return saved;
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent || event.data?.type !== "streamlit:render") return;
+    const command = event.data.args?.command;
+    try {
+      const skills = readSkills();
+      if (command && command.id !== appliedCommand) {
+        if (command.op === "save" && typeof command.slug === "string" &&
+            typeof command.raw === "string") {
+          skills[command.slug] = command.raw;
+        } else if (command.op === "delete" && typeof command.slug === "string") {
+          delete skills[command.slug];
+        } else {
+          throw new Error("Invalid Skill storage request");
+        }
+        const serialized = JSON.stringify(skills);
+        if (serialized.length > 1_000_000) throw new Error("Browser Skill storage limit reached");
+        window.localStorage.setItem(storageKey, serialized);
+        appliedCommand = command.id;
+      }
+      const response = {skills, ack: command ? appliedCommand : null, error: null};
+      const signature = JSON.stringify(response);
+      if (signature !== lastResponse) {
+        lastResponse = signature;
+        tellHost("streamlit:setComponentValue", {dataType: "json", value: response});
+      }
+    } catch (error) {
+      const response = {skills: {}, ack: null, error: String(error.message || error)};
+      const signature = JSON.stringify(response);
+      if (signature !== lastResponse) {
+        lastResponse = signature;
+        tellHost("streamlit:setComponentValue", {dataType: "json", value: response});
+      }
+    }
+  });
+
+  tellHost("streamlit:componentReady", {apiVersion: 1});
+  tellHost("streamlit:setFrameHeight", {height: 0});
+</script>
+</body>
+</html>

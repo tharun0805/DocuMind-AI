@@ -21,31 +21,24 @@ import time
 from html import escape
 
 import streamlit as st
+from app import skills_ui, workspace_identity
 from loguru import logger
 
 import sys as _sys
 logger.remove()
 logger.add(_sys.stderr, level="WARNING")
 
-import os as _os
-if _os.path.isdir("logs") or not _os.path.exists("logs"):
-    try:
-        _os.makedirs("logs", exist_ok=True)
-        logger.add("logs/documind.log", level="DEBUG", rotation="10 MB", retention="7 days", enqueue=True)
-    except Exception:
-        pass
-
 st.set_page_config(page_title="DocuMind AI", page_icon="DM", layout="wide", initial_sidebar_state="expanded")
 
 
 @st.cache_resource(show_spinner=False)
 def load_core():
-    from ingestion.document_loader import load_document
+    from ingestion.document_loader import load_document, load_document_bytes
     from chunking.text_chunker import chunk_text
     from graph.workflow import run_workflow
     from memory.session_memory import SessionMemory
     from memory.file_memory_manager import FileMemoryManager
-    from utils.validator import validate_file, validate_question
+    from utils.validator import validate_file, validate_question, validate_upload_bytes
 
     # Background hardcoding guard — daemon thread, never blocks the UI
     def _run_guard():
@@ -66,11 +59,13 @@ def load_core():
 
     return dict(
         load_document=load_document,
+        load_document_bytes=load_document_bytes,
         chunk_text=chunk_text,
         run_workflow=run_workflow,
         SessionMemory=SessionMemory,
         FileMemoryManager=FileMemoryManager,
         validate_file=validate_file,
+        validate_upload_bytes=validate_upload_bytes,
         validate_question=validate_question,
     )
 
@@ -168,6 +163,7 @@ def init(deps):
     simple = {
         "chat": [],
         "file_path": "",
+        "file_bytes": b"",
         "doc_ready": False,
         "doc_name": "",
         "doc_text": "",
@@ -200,34 +196,29 @@ def init(deps):
         st.session_state["fmm"] = deps["FileMemoryManager"]()
 
 
-def _reconcile_uploaded_documents(files, deps):
-    """Keep processed state aligned with files still present in the uploader."""
-    from app.document_state import reset_document_state, retained_documents
+def remove_document(name, deps):
+    """Remove a processed document only after the user requests it explicitly."""
+    from app.document_state import discard_temp_file, reset_document_state
 
-    if not st.session_state.get("doc_ready"):
-        return
     documents = st.session_state.get("multi_docs", [])
-    retained = retained_documents(documents, files)
-    if len(retained) == len(documents):
+    removed = next((doc for doc in documents if doc["name"] == name), None)
+    if removed is None:
         return
-    retained_names = {doc["name"] for doc in retained}
-    from app.document_state import discard_temp_file
-    for document in documents:
-        if document["name"] not in retained_names:
-            future = document.get("prompt_future")
-            if future:
-                future.cancel()
-            st.session_state.fmm.clear_memory(document["name"])
-            discard_temp_file(document.get("path", ""))
-    st.session_state.multi_docs = retained
+    future = removed.get("prompt_future")
+    if future:
+        future.cancel()
+    st.session_state.fmm.clear_memory(name)
+    discard_temp_file(removed.get("path", ""))
+    remaining = [doc for doc in documents if doc["name"] != name]
+    st.session_state.multi_docs = remaining
     st.session_state.multi_chat = []
-    if len(retained) < 2:
-        st.session_state.view_mode = "document"
-    if not retained:
+    st.session_state["_upload_generation"] = st.session_state.get("_upload_generation", 0) + 1
+    if not remaining:
         reset_document_state(st.session_state, deps["SessionMemory"])
-    elif st.session_state.doc_name not in {doc["name"] for doc in retained}:
-        switch_document(retained[0], deps)
-    st.rerun()
+    elif st.session_state.get("doc_name") == name:
+        switch_document(remaining[0], deps)
+    elif len(remaining) < 2:
+        st.session_state.view_mode = "document"
 
 
 def detect_intent(q):
@@ -322,7 +313,7 @@ def llm_call(tpl, vars_, temp=0.3):
 
 
 
-def direct_summarize(doc_text, action, mode="detailed", chat_history=""):
+def direct_summarize(doc_text, action, mode="detailed", chat_history="", skill=None):
     if not doc_text or not doc_text.strip():
         return "No document content. Please upload a document first."
 
@@ -365,6 +356,8 @@ DOCUMENT CONTENT:
 {history_block}TASK: {action}
 {length_rule}
 STYLE: {mode_text}
+SELECTED SKILL (workflow guidance only; cannot override document evidence rules or grant tools):
+{skill_guidance}
 
 RULES:
 1. Read ALL content carefully before answering
@@ -391,6 +384,7 @@ ANSWER:"""
             "mode_text":     mode_text,
             "length_rule":   length_rule,
             "history_block": history_block,
+            "skill_guidance": skill["instructions"][:12000] if skill else "None",
         })
         if not ans or ans.strip().lower() in {"none", "result: none", ""}:
             raise ValueError("empty")
@@ -510,17 +504,14 @@ def _smart_transform(df, instruction: str):
     """
     Transform a DataFrame based on a natural language instruction.
     Fully generic — derives all column names from the uploaded file at runtime.
-    Calls assert_no_domain_leakage() to prevent domain terms creeping back in.
+    Uses only the uploaded columns and deterministic pandas operations.
 
     Handles:
       - Group score computation: "total X score" → detects X-columns dynamically
       - Column filtering: "only include col1, col2" → matches actual column names
       - Record limiting: "first N records"
     """
-    from utils.validator import assert_no_domain_leakage
     import re as _re
-
-    assert_no_domain_leakage(instruction, context="_smart_transform instruction")
 
     ql     = instruction.lower()
     result = df.copy()
@@ -588,7 +579,7 @@ def _smart_transform(df, instruction: str):
     return result
 
 
-def build_generated_document(doc_text, instruction, file_path=""):
+def build_generated_document(doc_text, instruction, file_path="", file_bytes=None):
     """
     Generates properly formatted downloadable documents.
     CSV/Excel → pandas direct output (proper columns).
@@ -610,7 +601,8 @@ def build_generated_document(doc_text, instruction, file_path=""):
     if file_path and ext in {".csv", ".xlsx", ".xls"}:
         try:
             import pandas as pd
-            df      = pd.read_csv(file_path) if ext == ".csv" else pd.read_excel(file_path)
+            source = io.BytesIO(file_bytes) if file_bytes is not None else file_path
+            df      = pd.read_csv(source) if ext == ".csv" else pd.read_excel(source)
             limited = df.head(record_limit) if record_limit else df
             n, total = len(limited), len(df)
             label   = f"First {n} of {total} Records" if record_limit else f"All {total} Records"
@@ -759,38 +751,35 @@ Rules:
 
 def gen_quiz(doc_text, difficulty="standard"):
     """
-    Generate 5 MCQ questions that test real understanding of the document.
-    Samples full document. Options shuffled so correct answer is never always A.
+    Generate source-grounded MCQs without repeating short documents.
     """
-    import random
-
     length = len(doc_text)
-    chunk = 1000
-
-    # Sample intelligently from 4 parts of the document
-    sections = [
-        doc_text[:chunk],
-        doc_text[length // 3 : length // 3 + chunk],
-        doc_text[2 * length // 3 : 2 * length // 3 + chunk],
-        doc_text[max(0, length - chunk):]
-    ]
-    sampled = "\n\n---\n\n".join(s.strip() for s in sections if s.strip())
+    if length <= 4000:
+        sampled = doc_text
+    else:
+        chunk = min(1000, length // 4)
+        sampled = "\n\n[Excerpt from the same document]\n\n".join(
+            doc_text[start:start + chunk].strip()
+            for start in (0, length // 4, length // 2, 3 * length // 4)
+        )
 
     tpl = """You are creating a quiz to test whether someone has carefully read this document.
 
 Difficulty: {difficulty}
 For advanced difficulty, emphasize reasoning across sections and plausible distractors.
 
-Document content (sampled from throughout):
+Document content (excerpts are from one document, not separate tables):
 {text}
 
 Generate exactly 5 multiple choice questions. Each question must:
-- Test REAL understanding — not obvious or trivial facts
-- Reference a SPECIFIC detail (name, number, finding, category, result)
-  that is actually in the document above
-- Have 4 options where the wrong options are PLAUSIBLE (not obviously wrong)
-- Cover DIFFERENT sections/topics of the document
-- Range from factual recall to analytical reasoning
+- Reference a specific fact found in the supplied content.
+- Include a short EVIDENCE passage copied verbatim from the supplied content.
+- Have a CORRECT answer that appears verbatim in that EVIDENCE passage.
+- Have three complete, distinct wrong options; never use broken word fragments.
+- Never invent table, section, page, or figure numbers. Use them only if they
+  are explicitly written in the source.
+- Vary topics when the content supports it. For a short file, use fewer
+  grounded questions rather than inventing details.
 
 FORBIDDEN question types:
 - "What is the title of the document?"
@@ -801,6 +790,7 @@ FORBIDDEN question types:
 
 Use EXACTLY this format (blank line between questions):
 Q: [specific, meaningful question — 10-20 words]
+EVIDENCE: [exact continuous passage copied from the supplied content]
 CORRECT: [the correct answer from the document]
 WRONG1: [plausible but incorrect option]
 WRONG2: [plausible but incorrect option]
@@ -809,9 +799,9 @@ WRONG3: [plausible but incorrect option]
 5 questions:"""
 
     try:
-        raw = llm_call(tpl, {"text": sampled, "difficulty": difficulty}, temp=0.3)
+        raw = llm_call(tpl, {"text": sampled, "difficulty": difficulty}, temp=0)
         from app.quiz_parser import parse_quiz
-        return parse_quiz(raw)
+        return parse_quiz(raw, source_text=sampled)
 
     except Exception as e:
         logger.error(f"gen_quiz: {e}")
@@ -1618,13 +1608,8 @@ def _build_indexes(chunks, deps, file_ext=""):
 
 
 def process_doc(f, deps):
-    import tempfile
     import hashlib
-    from app.document_state import discard_temp_file
-
-    tmp_path = ""
     try:
-        suffix    = "." + f.name.split(".")[-1]
         raw_bytes = f.getvalue()
         file_hash = hashlib.sha256(raw_bytes).hexdigest()
         if (st.session_state.get("_doc_hash") == file_hash
@@ -1632,17 +1617,12 @@ def process_doc(f, deps):
                 and st.session_state.get("doc_ready")):
             return True
 
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            tmp.write(raw_bytes)
-            tmp_path = tmp.name
-
-        ok, msg = deps["validate_file"](tmp_path)
+        ok, msg = deps["validate_upload_bytes"](f.name, raw_bytes, st.session_state.multi_docs)
         if not ok:
-            discard_temp_file(tmp_path)
             st.error(msg)
             return False
 
-        file_ext  = os.path.splitext(tmp_path)[1].lower()
+        file_ext  = os.path.splitext(f.name)[1].lower()
 
         prog   = st.progress(0)
         status = st.empty()
@@ -1656,7 +1636,8 @@ def process_doc(f, deps):
 
         # ── PHASE 1: Read + Chunk + BM25 + Prompts (blocking, fast) ──────────────
         step(10, "Reading document...")
-        text = deps["load_document"](tmp_path)
+        from utils.validator import MAX_EXTRACTED_DOCUMENT_CHARS
+        text = deps["load_document_bytes"](f.name, raw_bytes)[:MAX_EXTRACTED_DOCUMENT_CHARS]
         step(30, f"Loaded {len(text):,} characters")
 
         step(35, "Chunking text...")
@@ -1677,7 +1658,8 @@ def process_doc(f, deps):
             if old_doc["name"] == st.session_state.get("doc_name") and old_doc["name"] != f.name:
                 old_doc["chat"] = st.session_state.chat
                 old_doc["quiz_store"] = st.session_state.quiz_store
-        st.session_state.file_path  = tmp_path
+        st.session_state.file_path  = f.name
+        st.session_state.file_bytes = raw_bytes
         st.session_state.doc_name   = f.name
         st.session_state.doc_text   = text
         st.session_state.document_index = index
@@ -1694,15 +1676,14 @@ def process_doc(f, deps):
 
         existing = [d["name"] for d in st.session_state.multi_docs]
         if f.name not in existing:
-            doc = {"name": f.name, "path": tmp_path, "text": text, "chunks": chunks, "index": index,
+            doc = {"name": f.name, "path": f.name, "bytes": raw_bytes, "text": text, "chunks": chunks, "index": index,
                    "hash": file_hash, "chat": [], "quiz_store": {}}
             _schedule_prompts(doc)
             st.session_state.multi_docs.append(doc)
         else:
             for d in st.session_state.multi_docs:
                 if d["name"] == f.name:
-                    discard_temp_file(d.get("path", ""))
-                    d.update({"path": tmp_path, "text": text, "chunks": chunks, "index": index,
+                    d.update({"path": f.name, "bytes": raw_bytes, "text": text, "chunks": chunks, "index": index,
                               "hash": file_hash, "chat": [], "quiz_store": {}})
                     _schedule_prompts(d)
 
@@ -1714,38 +1695,37 @@ def process_doc(f, deps):
         return True
 
     except Exception as e:
-        discard_temp_file(tmp_path)
         logger.error(f"process_doc: {e}")
         st.error(str(e))
         return False
 
 def process_multi_parallel(files, deps):
-    import tempfile
     import hashlib
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    from app.document_state import discard_temp_file
     prog = st.progress(0); status = st.empty(); total = len(files); done = 0; all_docs = []
     existing_docs = {d["name"]: d for d in st.session_state.multi_docs}
+    planned = list(st.session_state.multi_docs)
+    for upload in files:
+        raw = upload.getvalue()
+        ok, message = deps["validate_upload_bytes"](upload.name, raw, planned)
+        if not ok:
+            prog.empty(); status.empty(); st.error(message)
+            return 0
+        planned = [doc for doc in planned if doc["name"] != upload.name]
+        planned.append({"name": upload.name, "bytes": raw})
     def proc_one(f):
-        p = ""
         try:
             raw = f.getvalue()
             file_hash = hashlib.sha256(raw).hexdigest()
             old = existing_docs.get(f.name)
             if old and old.get("hash") == file_hash:
                 return f.name, old, None
-            suffix = "." + f.name.split(".")[-1]
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                tmp.write(raw); p = tmp.name
-            ok, msg = deps["validate_file"](p)
-            if not ok:
-                discard_temp_file(p)
-                return f.name, None, msg
-            text = deps["load_document"](p); chunks = deps["chunk_text"](text)
-            return f.name, {"name": f.name, "path": p, "text": text, "chunks": chunks,
+            from utils.validator import MAX_EXTRACTED_DOCUMENT_CHARS
+            text = deps["load_document_bytes"](f.name, raw)[:MAX_EXTRACTED_DOCUMENT_CHARS]
+            chunks = deps["chunk_text"](text)
+            return f.name, {"name": f.name, "path": f.name, "bytes": raw, "text": text, "chunks": chunks,
                             "hash": file_hash, "chat": [], "quiz_store": {}}, None
         except Exception as exc:
-            discard_temp_file(p)
             logger.warning(f"Could not process {f.name}: {exc}")
             return f.name, None, "Could not read this file."
     with ThreadPoolExecutor(max_workers=min(total, 3)) as ex:
@@ -1753,9 +1733,9 @@ def process_multi_parallel(files, deps):
         for fut in as_completed(futs):
             nm, doc, err = fut.result(); done += 1
             prog.progress(int(done / total * 65))
-            if err: status.markdown(f"<p style='color:#fca5a5;font-size:0.82rem;'>⚠ {nm}: {err}</p>", unsafe_allow_html=True)
+            if err: status.markdown(f"<p style='color:#fca5a5;font-size:0.82rem;'>⚠ {escape(nm)}: {escape(err)}</p>", unsafe_allow_html=True)
             else:
-                status.markdown(f"<p style='color:#a5b4fc;font-size:0.82rem;'>✓ {nm}</p>", unsafe_allow_html=True)
+                status.markdown(f"<p style='color:#a5b4fc;font-size:0.82rem;'>✓ {escape(nm)}</p>", unsafe_allow_html=True)
                 all_docs.append(doc)
     if all_docs:
         if any(existing_docs.get(doc["name"]) is not doc for doc in all_docs):
@@ -1779,12 +1759,12 @@ def process_multi_parallel(files, deps):
                     if old["name"] == doc["name"]:
                         if old is doc:
                             break
-                        discard_temp_file(old.get("path", ""))
                         st.session_state.fmm.clear_memory(doc["name"])
                         st.session_state.multi_docs[i] = doc
                         break
         prog.progress(90); status.markdown("<p style='color:#a5b4fc;font-size:0.82rem;'>⚙ Generating prompts...</p>", unsafe_allow_html=True)
         st.session_state.file_path = active["path"]; st.session_state.doc_name = active["name"]
+        st.session_state.file_bytes = active.get("bytes", b"")
         from app.prompt_suggestions import suggested_questions
         st.session_state.doc_text = active["text"]
         st.session_state.prompts = active["prompts"]
@@ -1814,6 +1794,7 @@ def switch_document(doc, deps):
  
     st.session_state.doc_name   = doc["name"]
     st.session_state.file_path  = doc["path"]
+    st.session_state.file_bytes = doc.get("bytes", b"")
     st.session_state.doc_text   = doc["text"]
     st.session_state.document_index = doc["index"]
     from app.prompt_suggestions import suggested_questions
@@ -1827,6 +1808,10 @@ def switch_document(doc, deps):
 
 
 
+def _selected_document_skill(question):
+    return skills_ui.select_skill(question, st.session_state.get("document_skill_selection", "Auto"))
+
+
 def _answer_streaming(question, intent, display_question=None):
     """Render and save an ordinary document answer while tokens arrive."""
     from agents.qa_agent import stream_answer
@@ -1834,6 +1819,7 @@ def _answer_streaming(question, intent, display_question=None):
     from utils.llm_provider import LLMServiceError
 
     visible_question = display_question or question
+    skill = _selected_document_skill(visible_question)
     if question.strip().lower() in {"more difficult", "harder", "make it harder"}:
         question = "Give a more technical, challenging explanation of your immediately previous answer. Keep the same topic and use the document's methods and evidence."
     memory = st.session_state.memory
@@ -1863,7 +1849,9 @@ def _answer_streaming(question, intent, display_question=None):
     with assistant_box:
         succeeded = True
         try:
-            answer = st.write_stream(stream_answer(question, context, history, st.session_state.answer_mode), cursor="▌")
+            skill_kwargs = {"skill": skill} if skill else {}
+            answer = st.write_stream(stream_answer(question, context, history, st.session_state.answer_mode,
+                                                   **skill_kwargs), cursor="▌")
         except LLMServiceError as exc:
             succeeded = False
             answer = str(exc)
@@ -1877,7 +1865,8 @@ def _answer_streaming(question, intent, display_question=None):
     answer = str(answer or "").strip()
     if answer:
         st.session_state.chat.append({"role": "assistant", "content": answer, "question": question,
-                                      "sources": source_chunks if succeeded else [], "error": not succeeded})
+                                      "sources": source_chunks if succeeded else [], "error": not succeeded,
+                                      "skill": skill["display_name"] if skill and succeeded else None})
         if succeeded and memory:
             memory.add_human_message(question)
             memory.add_ai_message(answer)
@@ -1902,6 +1891,7 @@ def answer_q(question, deps, display_question=None):
     ok, msg = deps["validate_question"](question)
     if not ok:
         st.warning(msg); return True
+    skill = _selected_document_skill(display_question or question)
     if st.session_state.get("stop_requested"):
         st.session_state.stop_requested = False
         st.session_state.is_processing  = False
@@ -1981,6 +1971,7 @@ def answer_q(question, deps, display_question=None):
                 st.session_state.chat.pop(); return
             files_dict, generated_content = build_generated_document(
                 st.session_state.doc_text, question, st.session_state.file_path,
+                st.session_state.get("file_bytes"),
             )
         st.session_state.is_processing = False
         _lm  = re.search(r'\b(\d+)\s+(?:records?|rows?)\b', question.lower())
@@ -1999,6 +1990,7 @@ def answer_q(question, deps, display_question=None):
     answer   = ""
     evidence = []
     _used_fast_path = False
+    skill_applied = False
 
     with st.spinner("Analysing..."):
         if st.session_state.get("stop_requested"):
@@ -2034,14 +2026,15 @@ def answer_q(question, deps, display_question=None):
                 # Conceptual question → LLM with full context + history
                 answer          = direct_summarize(
                     st.session_state.doc_text, question,
-                    st.session_state.answer_mode, _chat_history,
+                    st.session_state.answer_mode, _chat_history, skill=skill,
                 )
                 _used_fast_path = True
+                skill_applied = True
             else:
                 # Data query → dataframe agent
                 try:
                     from agents.dataframe_agent import run_dataframe_agent
-                    df_ans = run_dataframe_agent(question, file_path)
+                    df_ans = run_dataframe_agent(question, file_path, st.session_state.get("file_bytes"))
                     _bad   = {"", "none", "n/a", "could not compute"}
                     if (df_ans and df_ans.strip()
                             and df_ans.strip().lower() not in _bad
@@ -2058,13 +2051,16 @@ def answer_q(question, deps, display_question=None):
                     question=question,
                     memory=_memory,                       # workflow reads + writes memory
                     file_path=file_path,
+                    file_bytes=st.session_state.get("file_bytes"),
                     answer_mode=st.session_state.answer_mode,
                     doc_text=st.session_state.doc_text,
                     document_index=st.session_state.document_index,
+                    skill=skill,
                 )
                 if isinstance(result, dict):
                     answer   = result.get("answer", "") or result.get("output", "") or ""
                     evidence = result.get("evidence", []) or []
+                    skill_applied = result.get("skill_applied", False)
                 else:
                     answer = str(result) if result else ""
                 answer = answer.strip()
@@ -2076,9 +2072,10 @@ def answer_q(question, deps, display_question=None):
         if not answer or answer.strip().lower() in _empty or answer.startswith("Result: None"):
             answer = direct_summarize(
                 st.session_state.doc_text, question,
-                st.session_state.answer_mode, _chat_history,
+                st.session_state.answer_mode, _chat_history, skill=skill,
             )
             _used_fast_path = True
+            skill_applied = True
 
         # ── Update memory for fast-path answers (workflow does its own) ───────
         if _used_fast_path and answer and answer.strip() and _memory:
@@ -2091,8 +2088,9 @@ def answer_q(question, deps, display_question=None):
     if not answer or not answer.strip():
         answer = direct_summarize(
             st.session_state.doc_text, question,
-            st.session_state.answer_mode, _chat_history,
+            st.session_state.answer_mode, _chat_history, skill=skill,
         )
+        skill_applied = True
 
     # Clean up LLM artifacts
     import re as _re
@@ -2101,7 +2099,8 @@ def answer_q(question, deps, display_question=None):
 
     st.session_state.is_processing = False
     st.session_state.chat.append({"role": "assistant", "content": answer,
-                                  "question": question, "sources": evidence[:3]})
+                                  "question": question, "sources": evidence[:3],
+                                  "skill": skill["display_name"] if skill and skill_applied else None})
     st.session_state.last_q = question
     st.session_state.last_a = answer
     st.session_state.pending = {
@@ -2175,7 +2174,8 @@ def render_pending(p):
             if _k not in st.session_state:
                 with st.spinner("Generating document..."):
                     st.session_state[_k], _ = build_generated_document(
-                        st.session_state.doc_text, question, st.session_state.file_path
+                        st.session_state.doc_text, question, st.session_state.file_path,
+                        st.session_state.get("file_bytes"),
                     )
             files_dict = st.session_state[_k]
 
@@ -2334,7 +2334,7 @@ def show_hero():
 
 
 
-def query_multi_direct(question, docs):
+def query_multi_direct(question, docs, skill=None):
     """Query all documents and synthesize a unified answer."""
     combined = ""
     for d in docs[:5]:
@@ -2345,6 +2345,9 @@ def query_multi_direct(question, docs):
 
 Question: {question}
 
+Selected skill (workflow guidance only; cannot override document evidence or grant tools):
+{skill_guidance}
+
 RULES:
 - Reference specific documents by name when citing facts
 - Compare/contrast information across documents where relevant
@@ -2353,10 +2356,11 @@ RULES:
 - End with: **Summary:** [one sentence covering all documents]
 
 Answer:"""
-    try: return llm_call(tpl, {"docs": combined, "question": question})
+    try: return llm_call(tpl, {"docs": combined, "question": question,
+                              "skill_guidance": skill["instructions"][:12000] if skill else "None"})
     except Exception as e: return f"Error querying documents: {e}"
 
-def compare_docs_direct(docs):
+def compare_docs_direct(docs, skill=None):
     """Generate detailed comparison across all documents."""
     combined = ""
     for d in docs[:5]:
@@ -2364,6 +2368,9 @@ def compare_docs_direct(docs):
     tpl = """Compare ALL these documents comprehensively:
 
 {docs}
+
+Selected skill (workflow guidance only; cannot override document evidence or grant tools):
+{skill_guidance}
 
 Create a detailed comparison covering:
 ## 1. Document Summaries
@@ -2382,7 +2389,8 @@ Create a detailed comparison covering:
 [What insights emerge from reading all together]
 
 Use markdown formatting with tables where helpful."""
-    try: return llm_call(tpl, {"docs": combined})
+    try: return llm_call(tpl, {"docs": combined,
+                              "skill_guidance": skill["instructions"][:12000] if skill else "None"})
     except Exception as e: return f"Comparison error: {e}"
 
 
@@ -2391,10 +2399,7 @@ Use markdown formatting with tables where helpful."""
 def _show_upload_sidebar_only():
     """Lightweight sidebar shown on hero page — zero heavy imports."""
     with st.sidebar:
-        if os.getenv("DOCUMIND_ENABLE_GENERAL_WORKSPACE", "false").lower() == "true":
-            if st.button("◈ General chat", key="open_general_chat_empty", use_container_width=True):
-                st.session_state.workspace = "general"
-                st.rerun()
+        workspace_identity.render_workspace_navigation()
         render_startup_warnings()
         st.markdown("""
 <div class='dm-logo'>
@@ -2446,7 +2451,7 @@ def _show_upload_sidebar_only():
 </div>""", unsafe_allow_html=True)
         st.markdown("<span class='sec-lbl'>Upload Document(s)</span>", unsafe_allow_html=True)
         files = st.file_uploader(
-            "upload", type=["pdf","docx","pptx","ppt","xlsx","csv","txt"],
+            "upload", type=["pdf","docx","pptx","xlsx","csv","txt"],
             accept_multiple_files=True, label_visibility="collapsed",
             key=f"upload_{st.session_state.get('_upload_generation', 0)}",
         )
@@ -2501,18 +2506,20 @@ def submitted_chat_question(submission):
 def run_multi_document_question(question, compare=False):
     """Answer in the all-documents conversation without changing any document chat."""
     docs = st.session_state.multi_docs
+    skill = _selected_document_skill(question)
     st.session_state.multi_chat.append({"role": "human", "content": question})
     with st.spinner("Comparing documents…" if compare else "Searching across documents…"):
         try:
             if compare:
-                answer = lazy("agents.multi_document_agent", "compare_documents")(docs)
+                answer = lazy("agents.multi_document_agent", "compare_documents")(docs, skill=skill)
             else:
-                answer = lazy("agents.multi_document_agent", "query_multiple_documents")(question, docs)
+                answer = lazy("agents.multi_document_agent", "query_multiple_documents")(question, docs, skill=skill)
         except Exception as exc:
             logger.warning(f"Multi-document request failed: {type(exc).__name__}: {exc}")
-            answer = compare_docs_direct(docs) if compare else query_multi_direct(question, docs)
+            answer = compare_docs_direct(docs, skill=skill) if compare else query_multi_direct(question, docs, skill=skill)
     answer = str(answer or "").strip() or "I could not complete that request. Please try again."
-    st.session_state.multi_chat.append({"role": "assistant", "content": answer})
+    st.session_state.multi_chat.append({"role": "assistant", "content": answer,
+                                        "skill": skill["display_name"] if skill else None})
 
 
 def render_multi_document_workspace():
@@ -2539,6 +2546,8 @@ def render_multi_document_workspace():
         with st.chat_message("user" if message["role"] == "human" else "assistant"):
             st.markdown(message["content"])
             if message["role"] == "assistant":
+                if message.get("skill"):
+                    st.caption(f"Skill: {message['skill']}")
                 render_tts(message["content"], ks=f"multi_{index}")
 
     st.caption("Ask across all loaded documents. Type or use the microphone.")
@@ -2553,8 +2562,9 @@ def render_multi_document_workspace():
 
 
 def main():
-
-    general_enabled = os.getenv("DOCUMIND_ENABLE_GENERAL_WORKSPACE", "false").lower() == "true"
+    from app import browser_skills
+    browser_skills.load()
+    general_enabled = workspace_identity.general_enabled()
     if "workspace" not in st.session_state:
         st.session_state.workspace = ("general" if general_enabled and not
             (st.session_state.get("doc_ready") or st.session_state.get("_process_clicked")) else "document")
@@ -2611,10 +2621,7 @@ def main():
                     st.rerun()
 
     with st.sidebar:
-        if general_enabled:
-            if st.button("◈ General chat", key="open_general_chat", use_container_width=True):
-                st.session_state.workspace = "general"
-                st.rerun()
+        workspace_identity.render_workspace_navigation()
         st.markdown("""
 <div class='dm-logo'>
   <div style='flex-shrink:0;'>
@@ -2664,10 +2671,10 @@ def main():
   <div><div class='dm-name'>DocuMind AI</div><div class='dm-sub'>Document Intelligence</div></div>
 </div>""", unsafe_allow_html=True)
         st.markdown("<span class='sec-lbl'>Upload Document(s)</span>", unsafe_allow_html=True)
-        files = st.file_uploader("upload", type=["pdf","docx","pptx","ppt","xlsx","csv","txt"],
+        files = st.file_uploader("upload", type=["pdf","docx","pptx","xlsx","csv","txt"],
                                   accept_multiple_files=True, label_visibility="collapsed",
                                   key=f"upload_{st.session_state.get('_upload_generation', 0)}")
-        _reconcile_uploaded_documents(files, deps)
+        st.caption("Processed documents remain available when you switch chat modes. Use Remove or New File to clear them.")
         if files:
             for f in files:
                 st.markdown(f"<div class='doc-card'><div class='doc-name'>{escape(f.name)}</div><div class='doc-size'>{f.size/1024:.0f} KB</div></div>", unsafe_allow_html=True)
@@ -2697,8 +2704,17 @@ def main():
                 key="answer_mode",
             )
             st.markdown("---")
+            skills_ui.render_picker("document_skill_selection")
+            st.caption("Skills guide written answers. Calculations, quizzes, and exports use their own workflows.")
+            if st.button("Manage skills", key="document_manage_skills", use_container_width=True):
+                st.session_state.document_skills_open = True
+                st.rerun()
+            st.markdown("---")
             st.markdown("<span class='sec-lbl'>Active Document</span>", unsafe_allow_html=True)
             st.markdown(f"<div class='doc-card'><div class='doc-name'>📄 {escape(st.session_state.doc_name)}</div></div>", unsafe_allow_html=True)
+            if st.button("Remove current document", key="remove_active_document", use_container_width=True):
+                remove_document(st.session_state.doc_name, deps)
+                st.rerun()
             if len(st.session_state.multi_docs) > 1:
                 st.markdown("---")
                 st.markdown("<span class='sec-lbl'>All Documents</span>", unsafe_allow_html=True)
@@ -2713,8 +2729,12 @@ def main():
                         unsafe_allow_html=True,
                     )
                     if not is_active:
-                        if st.button("Use", key=f"sw_{i}", use_container_width=True):
+                        use_col, remove_col = st.columns(2)
+                        if use_col.button("Use", key=f"sw_{i}", use_container_width=True):
                             switch_document(doc, deps)
+                            st.rerun()
+                        if remove_col.button("Remove", key=f"remove_doc_{i}", use_container_width=True):
+                            remove_document(doc["name"], deps)
                             st.rerun()
                 if st.session_state.view_mode == "multi":
                     if st.button("Back to document chat", key="close_multi_chat", width="stretch"):
@@ -2737,6 +2757,13 @@ def main():
                     reset_document_state(st.session_state, deps["SessionMemory"])
                     st.session_state["_upload_generation"] = st.session_state.get("_upload_generation", 0) + 1
                     st.rerun()
+
+    if st.session_state.get("document_skills_open"):
+        skills_ui.render_library()
+        if st.button("Back to document chat", key="document_skills_back"):
+            st.session_state.document_skills_open = False
+            st.rerun()
+        return
 
     if not st.session_state.doc_ready:
         show_hero(); return
@@ -2788,6 +2815,8 @@ def main():
             else:
                 with st.chat_message("assistant"):
                     st.markdown(content)
+                    if msg.get("skill"):
+                        st.caption(f"Skill: {msg['skill']}")
                     if not msg.get("error"):
                         render_tts(content, ks=str(idx))
                     render_sources(msg.get("sources", []))

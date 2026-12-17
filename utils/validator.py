@@ -9,6 +9,10 @@ SUPPORTED_EXTENSIONS = {
     ".xlsx", ".xls",
     ".csv", ".txt", ".md"
 }
+MAX_DOCUMENT_BYTES = 25 * 1024 * 1024
+MAX_SESSION_DOCUMENTS = 10
+MAX_SESSION_DOCUMENT_BYTES = 100 * 1024 * 1024
+MAX_EXTRACTED_DOCUMENT_CHARS = 2_000_000
  
 # Prompt injection patterns to block
 _INJECTION_PATTERNS = [
@@ -51,9 +55,30 @@ def validate_file(file_path: str) -> tuple[bool, str]:
     if size == 0:
         logger.warning(f"[VALIDATOR] Empty file: {file_path}")
         return False, "The uploaded file is empty. Please upload a valid document."
+
+    if size > MAX_DOCUMENT_BYTES:
+        logger.warning(f"[VALIDATOR] File exceeds 25 MB: {path.name}")
+        return False, "The uploaded file is too large (max 25 MB)."
  
     size_mb = size / (1024 * 1024)
     logger.info(f"[VALIDATOR] File OK: {path.name} ({size_mb:.2f} MB)")
+    return True, "Valid"
+
+
+def validate_upload_bytes(name: str, data: bytes, existing_documents=()) -> tuple[bool, str]:
+    """Validate one in-memory document and the entire session's upload budget."""
+    extension = Path(name).suffix.lower()
+    if extension not in {".pdf", ".docx", ".pptx", ".xlsx", ".csv", ".txt"}:
+        return False, "Unsupported document type. Use PDF, DOCX, PPTX, XLSX, CSV, or TXT."
+    if not data:
+        return False, "The uploaded file is empty."
+    if len(data) > MAX_DOCUMENT_BYTES:
+        return False, "The uploaded file is too large (max 25 MB)."
+    others = [document for document in existing_documents if document.get("name") != name]
+    if len(others) >= MAX_SESSION_DOCUMENTS:
+        return False, "Session document limit reached (10 files)."
+    if sum(len(document.get("bytes", b"")) for document in others) + len(data) > MAX_SESSION_DOCUMENT_BYTES:
+        return False, "Session document limit reached (100 MB)."
     return True, "Valid"
  
  
@@ -83,7 +108,7 @@ def validate_question(question: str) -> tuple[bool, str]:
     q_lower = q.lower()
     for pattern in _INJECTION_PATTERNS:
         if re.search(pattern, q_lower):
-            logger.warning(f"[VALIDATOR] Possible prompt injection blocked: {q[:80]}")
+            logger.warning("[VALIDATOR] Possible prompt injection blocked")
             return False, (
                 "Your question contains patterns that cannot be processed. "
                 "Please rephrase and try again."

@@ -2,6 +2,13 @@
 
 Reviewed on 2026-12-13 against commit `f39117b` (`main` and `feature-quiz`).
 
+2026-12-17 follow-up on `fix/safe-spreadsheet-grounded-quiz`: the spreadsheet
+evaluation finding below is addressed by a validated operation plan. Model
+output is parsed as JSON and cannot execute Python code. Document quizzes now
+require an exact source passage for each answer and reject invented table
+references and broken word fragments. The fix passed 60 automated tests and
+a live Brave check with synthetic CSV data.
+
 ## How the application works
 
 1. `app/main.py` renders the Streamlit interface and stores active document, chat, and memory in `st.session_state`.

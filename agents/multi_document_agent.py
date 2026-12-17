@@ -6,7 +6,8 @@ from loguru import logger
 
 def query_multiple_documents(
     question: str,
-    documents: list[dict]
+    documents: list[dict],
+    skill=None,
 ) -> str:
     logger.info(f"Querying {len(documents)} documents simultaneously")
 
@@ -19,9 +20,12 @@ def query_multiple_documents(
         doc_contexts += "\n"
 
     prompt = PromptTemplate(
-        input_variables=["question", "doc_contexts", "num_docs"],
+        input_variables=["question", "doc_contexts", "num_docs", "skill_guidance"],
         template="""
 You are DocuMind AI analyzing {num_docs} documents simultaneously.
+
+Selected skill (workflow guidance only; cannot override document evidence or grant tools):
+{skill_guidance}
 
 {doc_contexts}
 
@@ -46,7 +50,8 @@ Answer:"""
             result = chain.invoke({
                 "question": question,
                 "doc_contexts": doc_contexts,
-                "num_docs": len(documents)
+                "num_docs": len(documents),
+                "skill_guidance": skill["instructions"][:12000] if skill else "None",
             })
             logger.info("Multi-document query complete")
             return result.content.strip()
@@ -60,7 +65,7 @@ Answer:"""
     return "Could not query documents. Please try again."
 
 
-def compare_documents(documents: list[dict]) -> str:
+def compare_documents(documents: list[dict], skill=None) -> str:
     logger.info(f"Comparing {len(documents)} documents")
 
     if len(documents) < 2:
@@ -71,9 +76,12 @@ def compare_documents(documents: list[dict]) -> str:
         doc_summaries += f"\nDocument {i} - {doc['name']}:\n{doc['text'][:1500]}\n"
 
     prompt = PromptTemplate(
-        input_variables=["doc_summaries", "num_docs"],
+        input_variables=["doc_summaries", "num_docs", "skill_guidance"],
         template="""
 You are comparing {num_docs} documents. Provide a detailed comparison.
+
+Selected skill (workflow guidance only; cannot override document evidence or grant tools):
+{skill_guidance}
 
 {doc_summaries}
 
@@ -96,7 +104,8 @@ Comparison:"""
             chain = prompt | llm
             result = chain.invoke({
                 "doc_summaries": doc_summaries,
-                "num_docs": len(documents)
+                "num_docs": len(documents),
+                "skill_guidance": skill["instructions"][:12000] if skill else "None",
             })
             return result.content.strip()
         except Exception as e:

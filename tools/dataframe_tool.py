@@ -1,16 +1,17 @@
 import pandas as pd
+import io
 from loguru import logger
 
 
-def load_dataframe(file_path: str) -> pd.DataFrame:
+def load_dataframe(file_path: str, file_bytes: bytes | None = None) -> pd.DataFrame:
     extension = file_path.split(".")[-1].lower()
 
     if extension == "csv":
-        df = pd.read_csv(file_path)
+        df = pd.read_csv(io.BytesIO(file_bytes) if file_bytes is not None else file_path)
         logger.info(f"CSV loaded into DataFrame: {file_path}")
 
     elif extension in ["xlsx", "xls"]:
-        df = pd.read_excel(file_path)
+        df = pd.read_excel(io.BytesIO(file_bytes) if file_bytes is not None else file_path)
         logger.info(f"Excel loaded into DataFrame: {file_path}")
 
     else:

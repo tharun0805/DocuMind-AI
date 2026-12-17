@@ -12,11 +12,13 @@ class AgentState(TypedDict):
     answer:       str
     chat_history: str
     file_path:    str
+    file_bytes:   bytes
     doc_text:     str
     evidence:     list
     answer_mode:  str
     document_index: object
     history_messages: list
+    skill: object
 
 
 def _intent_node(state: AgentState) -> AgentState:
@@ -46,6 +48,7 @@ def _qa_node(state: AgentState) -> AgentState:
         chat_history=state["chat_history"],
         answer_mode=state.get("answer_mode", "detailed"),
         doc_text=state.get("doc_text", ""),
+        skill=state.get("skill"),
     )
     state["answer"]   = result["answer"]
     state["evidence"] = result["evidence"]
@@ -58,6 +61,7 @@ def _dataframe_node(state: AgentState) -> AgentState:
         state["answer"] = run_dataframe_agent(
             question=state["question"],
             file_path=state["file_path"],
+            file_bytes=state.get("file_bytes"),
         )
     except Exception as e:
         logger.error(f"Dataframe node error: {e}")
@@ -70,6 +74,7 @@ def _dataframe_node(state: AgentState) -> AgentState:
             chat_history=state["chat_history"],
             answer_mode=state.get("answer_mode", "detailed"),
             doc_text=state.get("doc_text", ""),
+            skill=state.get("skill"),
         )
         state["answer"]   = result["answer"]
         state["evidence"] = result.get("evidence", [])
@@ -112,9 +117,11 @@ def run_workflow(
     question: str,
     memory=None,
     file_path: str = "",
+    file_bytes: bytes | None = None,
     answer_mode: str = "detailed",
     doc_text: str = "",
     document_index=None,
+    skill=None,
 ) -> dict:
     logger.debug(f"Workflow: {question[:60]}")
     app = _get_app()
@@ -129,9 +136,10 @@ def run_workflow(
 
     initial = AgentState(
         question=question, intent="", route="", context="", answer="",
-        chat_history=chat_history, file_path=file_path, doc_text=doc_text,
+        chat_history=chat_history, file_path=file_path, file_bytes=file_bytes, doc_text=doc_text,
         evidence=[], answer_mode=answer_mode, document_index=document_index,
         history_messages=memory.get_history() if memory else [],
+        skill=skill,
     )
 
     try:
@@ -147,4 +155,5 @@ def run_workflow(
         memory.add_human_message(question)
         memory.add_ai_message(answer)
 
-    return {"answer": answer, "evidence": evidence}
+    return {"answer": answer, "evidence": evidence,
+            "skill_applied": final.get("route") != "dataframe"}

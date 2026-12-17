@@ -7,7 +7,9 @@ from html import escape
 import streamlit as st
 
 from app import general_service as service
-from app import workspace_store as store
+from app import skills_ui
+from app import workspace_identity
+from app.session_workspace import SessionWorkspace
 
 
 STYLE = """<style>
@@ -25,48 +27,39 @@ div[data-testid="stChatInput"] {border:1px solid #3a526b;border-radius:20px}
 </style>"""
 
 
+def _repo():
+    return SessionWorkspace(st.session_state)
+
+
 def _initialize():
-    store.initialize()
+    _repo()
     defaults = {"general_chat_id": None, "general_page": "chat", "general_provider": "Auto",
                 "general_web": False, "general_mode": "Auto", "general_audience": "General",
-                "general_depth": "Balanced", "general_save_history": False,
-                "general_session_chat": [], "general_session_title": "New chat"}
+                "general_depth": "Balanced",
+                "general_skill_selection": "Auto"}
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
-    if not st.session_state.get("general_retention_checked"):
-        try:
-            days = max(1, int(os.getenv("DOCUMIND_CHAT_RETENTION_DAYS", "30")))
-        except ValueError:
-            days = 30
-            st.warning("Invalid chat retention setting; using 30 days.")
-        store.purge_expired_conversations(days)
-        st.session_state.general_retention_checked = True
 
 
 def _new_chat():
     st.session_state.general_chat_id = None
-    st.session_state.general_session_chat = []
-    st.session_state.general_session_title = "New chat"
 
 
 def _open_saved_chat(identifier):
-    st.session_state.general_save_history = True
     st.session_state.general_chat_id = identifier
     st.session_state.general_page = "chat"
 
 
 def _sidebar():
     with st.sidebar:
-        st.markdown("### ◈ DocuMind AI")
-        st.caption("General chat · Local workspace")
+        st.markdown("### DocuMind AI")
+        workspace_identity.render_workspace_navigation()
         if st.button("＋ New chat", use_container_width=True, type="primary"):
             _new_chat()
             st.session_state.general_page = "chat"
             st.rerun()
-        st.toggle("Save chat history", key="general_save_history", on_change=_new_chat,
-                  help="Switching modes starts a new chat. Off: chats stay in this browser session. Existing saved chats remain until deleted or expired.")
-        st.caption("Session-only chat" if not st.session_state.general_save_history else "Saved chat")
+        st.caption("Chats, sources, and notes last for this session. Skills are saved separately.")
         query = st.text_input("Search chats", placeholder="Search conversations")
         c1, c2 = st.columns(2)
         if c1.button("Knowledge sources", use_container_width=True):
@@ -75,29 +68,29 @@ def _sidebar():
         if c2.button("Memory & notes", use_container_width=True):
             st.session_state.general_page = "notes"
             st.rerun()
+        if st.button("Skills", use_container_width=True):
+            st.session_state.general_page = "skills"
+            st.rerun()
         st.toggle("Web search", key="general_web", help="Keyless search; availability depends on public search services")
-        st.caption("SAVED CHATS")
-        for chat in store.list_conversations(query)[:50]:
+        st.caption("CHATS THIS SESSION")
+        for chat in _repo().list_conversations(query)[:50]:
             col, remove = st.columns([5, 1])
             col.button(chat["title"], key=f"chat_{chat['id']}", use_container_width=True,
                        on_click=_open_saved_chat, args=(chat["id"],))
             if remove.button("×", key=f"delete_chat_{chat['id']}", help="Delete chat"):
-                store.delete_conversation(chat["id"])
+                _repo().delete_conversation(chat["id"])
                 if st.session_state.general_chat_id == chat["id"]:
                     st.session_state.general_chat_id = None
                 st.rerun()
-        if store.list_conversations():
-            with st.popover("Delete all saved chats", use_container_width=True):
-                st.warning("Deletes saved conversations and messages. Sources and notes remain.")
+        if _repo().list_conversations():
+            with st.popover("Delete all session chats", use_container_width=True):
+                st.warning("Deletes this session's conversations and messages. Sources and notes remain.")
                 if st.button("Confirm: delete all chats", type="primary"):
-                    store.clear_conversations()
+                    _repo().clear_conversations()
                     _new_chat()
                     st.rerun()
         st.divider()
         st.selectbox("Provider", ["Auto", "Groq", "Gemini"], key="general_provider")
-        if st.button("Document workspace", use_container_width=True):
-            st.session_state.workspace = "document"
-            st.rerun()
 
 
 def _sources_page():
@@ -109,15 +102,15 @@ def _sources_page():
         for upload in uploads:
             try:
                 content = service.extract_upload(upload)
-                store.add_source(upload.name, content)
+                _repo().add_source(upload.name, content)
                 st.success(f"Connected {upload.name}")
             except Exception as exc:
                 st.error(f"{upload.name}: {exc}")
-    for item in store.list_items("sources"):
+    for item in _repo().list_items("sources"):
         col, remove = st.columns([7, 1])
         col.write(f"**{item['name']}** · {len(item['content']):,} characters")
         if remove.button("Remove", key=f"source_{item['id']}"):
-            store.delete_item("sources", item["id"])
+            _repo().delete_item("sources", item["id"])
             st.rerun()
     if st.button("← Back to chat"):
         st.session_state.general_page = "chat"
@@ -126,30 +119,41 @@ def _sources_page():
 
 def _notes_page():
     st.title("Memory & notes")
-    st.caption("Saved notes can inform future answers. Add only information you want included in prompts.")
+    st.caption("Session notes can inform future answers. Add only information you want included in prompts.")
     with st.form("note_form", clear_on_submit=True):
         content = st.text_area("New note", max_chars=1000)
         if st.form_submit_button("Save note") and content.strip():
-            store.add_note(content)
+            _repo().add_note(content)
             st.rerun()
-    for note in store.list_items("notes"):
+    for note in _repo().list_items("notes"):
         col, remove = st.columns([7, 1])
         col.write(note["content"])
         if remove.button("Remove", key=f"note_{note['id']}"):
-            store.delete_item("notes", note["id"])
+            _repo().delete_item("notes", note["id"])
             st.rerun()
     if st.button("← Back to chat"):
         st.session_state.general_page = "chat"
         st.rerun()
 
 
+def _skills_page():
+    skills_ui.render_library()
+    if st.button("Back to chat", key="skills_back"):
+        st.session_state.general_page = "chat"
+        st.rerun()
+
+
 def _settings():
     with st.popover("＋ Tools & response settings", use_container_width=True):
-        st.write(f"Knowledge sources: {len(store.list_items('sources'))}")
+        st.write(f"Knowledge sources: {len(_repo().list_items('sources'))}")
         if st.button("Manage knowledge sources"):
             st.session_state.general_page = "sources"
             st.rerun()
         st.caption("Web search is controlled from the sidebar.")
+        skills_ui.render_picker("general_skill_selection")
+        if st.button("Manage skills", key="manage_skills"):
+            st.session_state.general_page = "skills"
+            st.rerun()
         st.selectbox("Mode", ["Auto", "Explain", "Draft", "Analyze", "Summarize"], key="general_mode")
         st.selectbox("Audience", ["General", "Beginner", "Expert", "Executive"], key="general_audience")
         st.radio("Depth", ["Fast", "Balanced", "Comprehensive"], key="general_depth", horizontal=True)
@@ -162,15 +166,14 @@ def _settings():
 
 def _chat_page():
     identifier = st.session_state.general_chat_id
-    saving = st.session_state.general_save_history
-    messages = store.get_messages(identifier) if saving and identifier else st.session_state.general_session_chat
+    messages = _repo().get_messages(identifier) if identifier else []
     error = st.session_state.pop("general_error", None)
     if error:
         st.error(error)
     top, tools = st.columns([4, 2])
-    title = (next((c["title"] for c in store.list_conversations() if c["id"] == identifier), "New chat")
-             if saving else st.session_state.general_session_title)
-    top.markdown(f"<div class='dm-toolbar'><span class='dm-eyebrow'>Local</span><br><strong>{escape(title)}</strong></div>", unsafe_allow_html=True)
+    title = next((c["title"] for c in _repo().list_conversations() if c["id"] == identifier), "New chat")
+    location = "This session"
+    top.markdown(f"<div class='dm-toolbar'><span class='dm-eyebrow'>{location}</span><br><strong>{escape(title)}</strong></div>", unsafe_allow_html=True)
     with tools:
         _settings()
     if not messages:
@@ -192,6 +195,8 @@ def _chat_page():
             st.markdown(message["content"])
             if message["role"] == "assistant":
                 citation = json.loads(message["citations"])
+                if citation.get("skill"):
+                    st.caption(f"Skill: {citation['skill']}")
                 if citation.get("knowledge") or citation.get("web"):
                     with st.expander("Sources"):
                         for item in citation.get("knowledge", []):
@@ -206,45 +211,55 @@ def _chat_page():
         st.session_state.general_prefill = None
     question = st.chat_input("Message DocuMind", key="general_chat_input")
     if question:
+        if workspace_identity.public_enabled():
+            try:
+                limit = int(os.getenv("DOCUMIND_DAILY_CHAT_LIMIT", "50"))
+                _repo().reserve_chat_request(limit)
+            except ValueError as exc:
+                st.error(str(exc))
+                return
+        skill = skills_ui.select_skill(question, st.session_state.general_skill_selection)
         history = list(messages)
-        if saving and not identifier:
-            identifier = store.create_conversation()
-            st.session_state.general_chat_id = identifier
-        if saving:
-            store.add_message(identifier, "user", question)
-        else:
-            st.session_state.general_session_chat.append({"role": "user", "content": question, "citations": "{}"})
-            if st.session_state.general_session_title == "New chat":
-                st.session_state.general_session_title = question[:64].replace("\n", " ")
+        try:
+            if not identifier:
+                identifier = _repo().create_conversation()
+                st.session_state.general_chat_id = identifier
+            _repo().add_message(identifier, "user", question)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
         try:
             with st.spinner("Thinking…"):
                 response, citations = service.answer(
-                    question, history, store.list_items("sources"), store.list_items("notes"),
+                    question, history, _repo().list_items("sources"), _repo().list_items("notes"),
                     provider=st.session_state.general_provider,
                     mode=st.session_state.general_mode,
                     audience=st.session_state.general_audience,
                     depth=st.session_state.general_depth,
                     use_web=st.session_state.general_web,
+                    skill=skill,
                 )
-            if saving:
-                store.add_message(identifier, "assistant", response, json.dumps(citations))
-            else:
-                st.session_state.general_session_chat.append({
-                    "role": "assistant", "content": response, "citations": json.dumps(citations)
-                })
+            citations["skill"] = skill["display_name"] if skill else None
+            _repo().add_message(identifier, "assistant", response, json.dumps(citations))
         except Exception as exc:
             st.session_state.general_error = str(exc)
         st.rerun()
 
 
 def render():
-    _initialize()
     st.markdown(STYLE, unsafe_allow_html=True)
+    try:
+        _initialize()
+    except Exception:
+        st.error("General Chat storage is unavailable. Please try again later.")
+        return
     _sidebar()
     page = st.session_state.general_page
     if page == "sources":
         _sources_page()
     elif page == "notes":
         _notes_page()
+    elif page == "skills":
+        _skills_page()
     else:
         _chat_page()

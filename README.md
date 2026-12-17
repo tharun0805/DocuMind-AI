@@ -18,19 +18,45 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 
 ## Features
 
-**General workspace (local single-user mode)**
-- Enable it on a private local deployment with `DOCUMIND_ENABLE_GENERAL_WORKSPACE=true` in `.env`. It is disabled when unset, including on public deployments.
-- Chat without a document, save and search conversations, and manage knowledge sources and notes
+**Chat workspace**
+- Enable it locally with `DOCUMIND_ENABLE_GENERAL_WORKSPACE=true` in `.env`. Anonymous public access has a separate deployment flag and is disabled by default.
+- Chat without a document, search this session's conversations, and manage session knowledge sources and notes
 - Choose Groq or Gemini; `Auto` tries Groq then Gemini
 - Opt into keyless web search for web evidence and source links shown during the active session; results depend on public search service availability
 - Use response mode, audience, and depth controls, plus starter prompts
-- Local data is stored in `data/workspace.sqlite3`; keep this directory private and back it up
-- New chats are session-only by default. Turn on **Save chat history** to persist them; saved chats expire after 30 days by default and can be deleted individually or all at once. Set `DOCUMIND_CHAT_RETENTION_DAYS` in `.env` to change the expiry period. Knowledge sources and notes remain saved until you remove them.
+- Chats, uploaded content, sources, notes, and generated answers stay in server memory for the active browser session. Switching between Chat and Documents keeps them available. Ending the session or restarting the server clears them. The app does not save new chat or document content to a local database or temporary upload file.
+
+**Skills across the workspace**
+- Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
+- Open **Skills** from either chat mode to create, import, edit, and delete skills. A private local deployment saves custom Skills in `data/skills/`. Anonymous public mode saves custom Skills in that visitor's browser storage.
+- Import a UTF-8 file named `SKILL.md` (maximum 16 KB). This release reads its Markdown instructions and standard YAML metadata. It does not execute scripts, load referenced files, or grant the `allowed-tools` field any permissions.
+- Browser-saved Skills survive a new chat session in the same browser profile. Clearing site data, using another browser or device, or opening a private browsing window starts with a separate Skills library.
+
+Example `SKILL.md`:
+
+```markdown
+---
+name: meeting-brief
+description: Prepare a concise meeting brief with decisions and action owners.
+metadata:
+  documind-triggers: meeting brief, prepare meeting
+---
+# Meeting brief
+
+Summarize the goal, key decisions, owners, deadlines, and open questions.
+```
+
+### Anonymous public workspace
+
+The public workspace is off until `DOCUMIND_PUBLIC_WORKSPACE=true` is set. Visitors then use **Chat** and **Documents** without signing in. Each browser session owns its chats, documents, notes, and sources. Custom Skills persist only in that visitor's browser. Switching modes preserves the active session's content. The older `DOCUMIND_PUBLIC_GENERAL_CHAT` flag is still recognized for existing deployments and enables the same workspace.
+
+Store provider keys in deployment secrets and test with two separate browser sessions: each must see only its own session content. General Chat requests are limited to 50 per browser session per UTC day by default; set `DOCUMIND_DAILY_CHAT_LIMIT` to change this. A visitor can reset a browser session, so this limit is not a sufficient abuse control for a public deployment. Configure a deployment-wide request budget, network rate limiting, and provider spending limits before broad public access. Existing account databases from earlier branches are not used by this workspace; review and remove them separately if needed.
 
 For a prioritized list of production features, integrations, and deployment work, see [Product roadmap](docs/PRODUCT_ROADMAP.md).
 
 **Document Understanding**
 - Upload PDF, DOCX, PPTX, XLSX, CSV, or TXT files
+- Uploaded files are parsed from memory and limited to 25 MB each, 10 documents and 100 MB per session. Original bytes, extracted text, and search indexes remain in that session until removed or the session ends.
 - Supports multiple documents simultaneously
 - Extracts text, tables, and structured data
 
@@ -189,7 +215,7 @@ docker-compose down
 
 ## Streamlit Cloud Deployment
 
-The general workspace uses one shared local database. Do not enable it on a public deployment with multiple users until authentication and workspace isolation are implemented. The Docker Compose port is bound to localhost by default.
+Public Chat and Documents keep each visitor's content in server memory for that browser session; custom Skills are saved in the visitor's browser. Set `DOCUMIND_PUBLIC_WORKSPACE=true` to enable the public workspace. Before broad public access, configure deployment-wide rate limiting and provider spending limits as described above. The Docker Compose port is bound to localhost by default.
 
 To deploy the app publicly for free:
 
