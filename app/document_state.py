@@ -1,21 +1,5 @@
 """Session-owned document state and upload reconciliation."""
 
-import tempfile
-from pathlib import Path
-
-
-def discard_temp_file(file_path: str) -> None:
-    """Delete only upload files created in the system temporary directory."""
-    if not file_path:
-        return
-    path = Path(file_path).resolve()
-    if path.parent != Path(tempfile.gettempdir()).resolve() or not path.name.startswith("tmp"):
-        return
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
-
 
 def reset_document_state(state, memory_factory):
     """Forget every result tied to a document when the upload is removed."""
@@ -23,8 +7,6 @@ def reset_document_state(state, memory_factory):
         future = document.get("prompt_future")
         if future:
             future.cancel()
-        discard_temp_file(document.get("path", ""))
-    discard_temp_file(state.get("file_path", ""))
     if state.get("fmm") is not None:
         state["fmm"].clear_all()
     state["doc_ready"] = False

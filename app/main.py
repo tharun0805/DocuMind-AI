@@ -198,7 +198,7 @@ def init(deps):
 
 def remove_document(name, deps):
     """Remove a processed document only after the user requests it explicitly."""
-    from app.document_state import discard_temp_file, reset_document_state
+    from app.document_state import reset_document_state
 
     documents = st.session_state.get("multi_docs", [])
     removed = next((doc for doc in documents if doc["name"] == name), None)
@@ -208,7 +208,6 @@ def remove_document(name, deps):
     if future:
         future.cancel()
     st.session_state.fmm.clear_memory(name)
-    discard_temp_file(removed.get("path", ""))
     remaining = [doc for doc in documents if doc["name"] != name]
     st.session_state.multi_docs = remaining
     st.session_state.multi_chat = []

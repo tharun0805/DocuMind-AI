@@ -25,6 +25,7 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 - Opt into keyless web search for web evidence and source links shown during the active session; results depend on public search service availability
 - Use response mode, audience, and depth controls, plus starter prompts
 - Chats, uploaded content, sources, notes, and generated answers stay in server memory for the active browser session. Switching between Chat and Documents keeps them available. Ending the session or restarting the server clears them. The app does not save new chat or document content to a local database or temporary upload file.
+- Each session is limited to 10 uploaded documents and 100 MB of uploaded bytes, plus 2 million characters each for General Chat messages and knowledge text. Removing chats or sources frees their share of the session limit.
 
 **Skills across the workspace**
 - Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
