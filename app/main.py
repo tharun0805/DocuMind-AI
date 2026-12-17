@@ -2561,8 +2561,6 @@ def render_multi_document_workspace():
 
 
 def main():
-    from app import browser_skills
-    browser_skills.load()
     general_enabled = workspace_identity.general_enabled()
     if "workspace" not in st.session_state:
         st.session_state.workspace = ("general" if general_enabled and not

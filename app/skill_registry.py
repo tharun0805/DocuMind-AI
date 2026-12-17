@@ -1,14 +1,12 @@
 """Instruction-only Skills for both chat modes.
 
 Skills are Markdown playbooks. This module never executes scripts or follows
-paths supplied by a skill. Local Skills are saved on disk; anonymous public
-Skills are saved in the visitor's browser by the UI.
+paths supplied by a skill. Only reviewed built-ins are loaded from disk;
+custom Skills live in the current Streamlit session.
 """
 
-import os
 import re
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import yaml
 
@@ -17,16 +15,6 @@ BUILTIN_DIR = Path(__file__).resolve().parent.parent / "skills"
 MAX_SKILL_BYTES = 16_384
 MAX_SKILLS = 50
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-
-
-def custom_dir():
-    return Path(os.getenv("DOCUMIND_DATA_DIR", "data")) / "skills"
-
-
-def custom_skills_enabled():
-    """Use server files only for a private local workspace."""
-    return (os.getenv("DOCUMIND_PUBLIC_GENERAL_CHAT", "false").lower() != "true"
-            and os.getenv("DOCUMIND_PUBLIC_WORKSPACE", "false").lower() != "true")
 
 
 def _parse(raw, slug=None, *, builtin):
@@ -89,67 +77,14 @@ def _read_directory(root, *, builtin):
 
 
 def list_skills():
-    """Return reviewed built-ins and locally created instruction-only skills."""
-    builtins = _read_directory(BUILTIN_DIR, builtin=True)
-    custom = _read_directory(custom_dir(), builtin=False) if custom_skills_enabled() else {}
-    return {**custom, **builtins}
-
-
-def save_skill(raw):
-    """Install a user-supplied SKILL.md as inert Markdown only."""
-    skill = parse_skill(raw)
-    _write_skill(skill, overwrite=False)
-    return skill
+    """Return reviewed built-ins; custom Skills are supplied by the UI session."""
+    return _read_directory(BUILTIN_DIR, builtin=True)
 
 
 def parse_skill(raw):
     if not isinstance(raw, str):
         raise ValueError("Skill content must be text")
     return _parse(raw, builtin=False)
-
-
-def _write_skill(skill, *, overwrite):
-    slug = skill["id"]
-    if slug in _read_directory(BUILTIN_DIR, builtin=True):
-        raise ValueError("A built-in skill already uses this name")
-    root = custom_dir()
-    root.mkdir(parents=True, exist_ok=True)
-    if root.is_symlink():
-        raise ValueError("Skills directory cannot be a symbolic link")
-    target = root / slug
-    if target.is_symlink():
-        raise ValueError("Skill directory cannot be a symbolic link")
-    path = target / "SKILL.md"
-    if target.exists() and not overwrite:
-        raise ValueError("A skill with this name already exists")
-    if overwrite and (not path.is_file() or path.is_symlink()):
-        raise ValueError("Custom skill not found")
-    if not target.exists() and len(_read_directory(root, builtin=False)) >= MAX_SKILLS:
-        raise ValueError("Skill limit reached")
-    target.mkdir(exist_ok=True)
-    if path.is_symlink():
-        raise ValueError("Skill file cannot be a symbolic link")
-    temp_path = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=target, suffix=".tmp", delete=False) as temp:
-            temp.write(skill["raw"])
-            temp_path = Path(temp.name)
-        os.replace(temp_path, path)
-    finally:
-        if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
-
-
-def replace_skill(slug, raw):
-    if not SLUG.fullmatch(slug):
-        raise ValueError("Invalid skill ID")
-    skill = _parse(raw, slug, builtin=False)
-    _write_skill(skill, overwrite=True)
-    return skill
-
-
-def create_skill(name, description, instructions, triggers=""):
-    return save_skill(build_skill(name, description, instructions, triggers)["raw"])
 
 
 def build_skill(name, description, instructions, triggers=""):
@@ -162,20 +97,6 @@ def build_skill(name, description, instructions, triggers=""):
         fields["metadata"] = {"documind-triggers": triggers.strip()}
     raw = "---\n" + yaml.safe_dump(fields, sort_keys=False, allow_unicode=True) + "---\n" + instructions.strip() + "\n"
     return parse_skill(raw)
-
-
-def delete_skill(slug):
-    if not SLUG.fullmatch(slug):
-        raise ValueError("Invalid skill ID")
-    root = custom_dir()
-    if root.is_symlink():
-        raise ValueError("Skills directory cannot be a symbolic link")
-    target = root / slug
-    path = target / "SKILL.md"
-    if target.is_symlink() or path.is_symlink() or not path.is_file():
-        raise ValueError("Custom skill not found")
-    path.unlink()
-    target.rmdir()
 
 
 def select_skill(question, selected="Auto", skills=None):

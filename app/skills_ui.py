@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from app import browser_skills, skill_registry, workspace_identity
+from app import skill_registry
 
 
 def _session_skills():
@@ -12,8 +12,7 @@ def _session_skills():
 
 
 def catalog():
-    skills = skill_registry.list_skills()
-    return skills if skill_registry.custom_skills_enabled() else {**_session_skills(), **skills}
+    return {**_session_skills(), **skill_registry.list_skills()}
 
 
 def select_skill(question, selected="Auto"):
@@ -21,10 +20,6 @@ def select_skill(question, selected="Auto"):
 
 
 def _install(raw, replacing=None):
-    if workspace_identity.public_enabled() and st.session_state.get("_browser_skill_command"):
-        raise ValueError("Wait for the previous Skill to finish saving")
-    if skill_registry.custom_skills_enabled():
-        return (skill_registry.replace_skill(replacing, raw) if replacing else skill_registry.save_skill(raw))
     skill = skill_registry.parse_skill(raw)
     if replacing and skill["id"] != replacing:
         raise ValueError("Keep the skill name unchanged when editing")
@@ -36,31 +31,19 @@ def _install(raw, replacing=None):
     if not replacing and len(session) >= skill_registry.MAX_SKILLS:
         raise ValueError("Skill limit reached")
     session[skill["id"]] = skill
-    if workspace_identity.public_enabled():
-        browser_skills.queue_save(skill)
     return skill
 
 
 def _delete(slug):
-    if workspace_identity.public_enabled() and st.session_state.get("_browser_skill_command"):
-        raise ValueError("Wait for the previous Skill to finish saving")
-    if skill_registry.custom_skills_enabled():
-        skill_registry.delete_skill(slug)
-    else:
-        if slug not in _session_skills():
-            raise ValueError("Session skill not found")
-        del _session_skills()[slug]
-        if workspace_identity.public_enabled():
-            browser_skills.queue_delete(slug)
+    if slug not in _session_skills():
+        raise ValueError("Session skill not found")
+    del _session_skills()[slug]
 
 
 def render_library():
     st.title("Skills")
     st.caption("Reusable instructions for chats. Skills guide answers; they cannot run code or add tools.")
-    st.caption("Custom Skills are saved on this server for its single-user local workspace." if skill_registry.custom_skills_enabled()
-               else "Custom Skills are saved in this browser profile, including after the chat session ends.")
-    if st.session_state.get("_browser_skill_error"):
-        st.error(st.session_state._browser_skill_error)
+    st.caption("Custom Skills stay in this session only and disappear when the session ends.")
     skills = catalog()
     for skill in skills.values():
         with st.expander(f"{skill['display_name']} · {'Built-in' if skill['builtin'] else 'Custom'}"):

@@ -3,8 +3,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import general_service, skill_registry
+from app import general_service, skill_registry, skills_ui
 from streamlit.testing.v1 import AppTest
+
+
+RAW = "---\nname: personal-brief\ndescription: Prepare a personal brief.\n---\nUse three bullets.\n"
 
 
 class SkillRegistryTests(unittest.TestCase):
@@ -15,80 +18,85 @@ class SkillRegistryTests(unittest.TestCase):
                          "evidence-summary")
         self.assertIsNone(skill_registry.select_skill("Hello", skills=skills))
 
-    def test_create_import_edit_delete_and_manual_selection(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp, "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}):
-            skill = skill_registry.create_skill("Meeting brief", "Prepare meeting briefs", "List decisions and owners.",
-                                                "meeting brief, prepare meeting")
-            self.assertEqual(skill["id"], "meeting-brief")
-            self.assertEqual(skill_registry.select_skill("Hello", "meeting-brief")["id"], "meeting-brief")
-            self.assertEqual(skill_registry.select_skill("Prepare meeting notes")["id"], "meeting-brief")
-            with self.assertRaisesRegex(ValueError, "already exists"):
-                skill_registry.save_skill(skill["raw"])
-            edited = skill["raw"].replace("List decisions and owners.", "List actions and owners.")
-            skill_registry.replace_skill("meeting-brief", edited)
-            self.assertIn("List actions", skill_registry.list_skills()["meeting-brief"]["instructions"])
-            skill_registry.delete_skill("meeting-brief")
-            self.assertNotIn("meeting-brief", skill_registry.list_skills())
-
     def test_rejects_malformed_and_oversized_skills(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp, "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}):
-            with self.assertRaises(ValueError):
-                skill_registry.save_skill("No metadata")
-            with self.assertRaisesRegex(ValueError, "smaller than"):
-                skill_registry.create_skill("Huge", "Oversized", "A" * 17_000)
-            with self.assertRaisesRegex(ValueError, "one line"):
-                skill_registry.create_skill("Injected\ntriggers: all", "Description", "Instructions")
-            with self.assertRaisesRegex(ValueError, "built-in"):
-                skill_registry.create_skill("Evidence summary", "Overwrite", "Instructions")
-            self.assertEqual(list(Path(temp).rglob("SKILL.md")), [])
+        with self.assertRaises(ValueError):
+            skill_registry.parse_skill("No metadata")
+        with self.assertRaisesRegex(ValueError, "smaller than"):
+            skill_registry.build_skill("Huge", "Oversized", "A" * 17_000)
+        with self.assertRaisesRegex(ValueError, "one line"):
+            skill_registry.build_skill("Injected\ntriggers: all", "Description", "Instructions")
 
     def test_imports_standard_skill_metadata_without_granting_tools(self):
         raw = ("---\nname: report-writer\ndescription: Write a structured report.\n"
                "license: MIT\nallowed-tools: Bash(git:*)\nmetadata:\n  author: Example\n"
                "---\n# Report\nWrite a clear report.\n")
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp, "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}):
-            skill = skill_registry.save_skill(raw)
-            self.assertEqual(skill["id"], "report-writer")
-            self.assertEqual(skill["instructions"], "# Report\nWrite a clear report.")
-            self.assertEqual(skill_registry.list_skills()["report-writer"]["raw"], raw)
+        skill = skill_registry.parse_skill(raw)
+        self.assertEqual(skill["id"], "report-writer")
+        self.assertEqual(skill["instructions"], "# Report\nWrite a clear report.")
+        self.assertEqual(skill["raw"], raw)
 
     def test_imports_utf8_bom_skill_as_plain_markdown(self):
-        raw = "---\nname: bom-example\ndescription: A test skill.\n---\nUse two bullets.\n"
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp,
-                                                                      "DOCUMIND_PUBLIC_WORKSPACE": "false"}):
-            imported = skill_registry.save_skill("\ufeff" + raw)
-            self.assertEqual(imported["raw"], raw)
-            self.assertEqual(skill_registry.list_skills()["bom-example"]["instructions"], "Use two bullets.")
+        imported = skill_registry.parse_skill("\ufeff" + RAW)
+        self.assertEqual(imported["raw"], RAW)
+        self.assertEqual(imported["instructions"], "Use three bullets.")
 
-    def test_public_mode_does_not_load_custom_skills(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp, "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}):
-            skill_registry.create_skill("Private notes", "Private workflow", "Use my own format.", "private notes")
-            self.assertIn("private-notes", skill_registry.list_skills())
-            with patch.dict("os.environ", {"DOCUMIND_PUBLIC_WORKSPACE": "true",
-                                               "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}):
-                self.assertNotIn("private-notes", skill_registry.list_skills())
-                self.assertIsNone(skill_registry.select_skill("private notes"))
-                self.assertIn("evidence-summary", skill_registry.list_skills())
-
-    def test_public_custom_skill_is_isolated_to_one_browser_session(self):
+    def test_custom_skills_are_isolated_to_session_and_never_written(self):
         def run_app():
             import streamlit as st
             from app import skills_ui
-
+            if "test_mode" not in st.session_state:
+                st.session_state.test_mode = "Chat"
+            if st.button("Switch mode"):
+                st.session_state.test_mode = "Documents" if st.session_state.test_mode == "Chat" else "Chat"
+            st.write(st.session_state.test_mode)
             if st.button("Install session skill"):
                 skills_ui._install("---\nname: personal-brief\ndescription: Prepare a personal brief.\n---\nUse three bullets.\n")
             skills_ui.render_picker("session_skill_selection")
 
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp,
-                                                                      "DOCUMIND_PUBLIC_WORKSPACE": "true",
-                                                                      "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}):
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp}):
             first = AppTest.from_function(run_app).run()
+            first.button[1].click().run()
+            self.assertEqual(len(first.exception), 0)
+            self.assertIn("Personal Brief", first.selectbox[0].options)
             first.button[0].click().run()
             self.assertEqual(len(first.exception), 0)
+            self.assertEqual(first.session_state.test_mode, "Documents")
             self.assertIn("Personal Brief", first.selectbox[0].options)
             second = AppTest.from_function(run_app).run()
             self.assertNotIn("Personal Brief", second.selectbox[0].options)
             self.assertEqual(list(Path(temp).rglob("SKILL.md")), [])
+
+    def test_create_edit_delete_and_built_in_protection(self):
+        class State(dict):
+            __getattr__ = dict.__getitem__
+            __setattr__ = dict.__setitem__
+
+        state = State()
+        with patch.object(skills_ui.st, "session_state", state):
+            created = skill_registry.build_skill("Meeting brief", "Prepare meeting briefs",
+                                                 "List decisions and owners.", "meeting brief")
+            skills_ui._install(created["raw"])
+            self.assertEqual(skills_ui.select_skill("meeting brief")["id"], "meeting-brief")
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                skills_ui._install(created["raw"])
+            edited = created["raw"].replace("List decisions", "List actions")
+            skills_ui._install(edited, replacing="meeting-brief")
+            self.assertIn("List actions", skills_ui.catalog()["meeting-brief"]["instructions"])
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                skills_ui._install(skill_registry.build_skill("Evidence summary", "Overwrite", "Instructions")["raw"])
+            with self.assertRaisesRegex(ValueError, "not found"):
+                skills_ui._delete("evidence-summary")
+            skills_ui._delete("meeting-brief")
+            self.assertNotIn("meeting-brief", skills_ui.catalog())
+
+    def test_legacy_disk_skills_are_not_loaded(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp}):
+            legacy = Path(temp) / "skills" / "private-notes"
+            legacy.mkdir(parents=True)
+            (legacy / "SKILL.md").write_text(
+                "---\nname: private-notes\ndescription: Private notes.\n---\nKeep my notes private.\n",
+                encoding="utf-8")
+            self.assertNotIn("private-notes", skill_registry.list_skills())
 
     def test_selected_skill_reaches_provider_as_instructions(self):
         skill = skill_registry.list_skills()["decision-brief"]
@@ -102,7 +110,6 @@ class SkillRegistryTests(unittest.TestCase):
 
     def test_document_stream_and_fallback_prompts_include_skill(self):
         from agents.qa_agent import generate_answer, stream_answer
-
         skill = skill_registry.list_skills()["evidence-summary"]
         with patch("utils.llm_provider.stream_with_fallback", return_value=iter(["Answer"])) as stream:
             self.assertEqual(list(stream_answer("What happened?", "Evidence", skill=skill)), ["Answer"])
