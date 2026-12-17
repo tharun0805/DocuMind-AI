@@ -56,7 +56,8 @@ class SkillRegistryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp, "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}):
             skill_registry.create_skill("Private notes", "Private workflow", "Use my own format.", "private notes")
             self.assertIn("private-notes", skill_registry.list_skills())
-            with patch.dict("os.environ", {"DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}):
+            with patch.dict("os.environ", {"DOCUMIND_PUBLIC_WORKSPACE": "true",
+                                               "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}):
                 self.assertNotIn("private-notes", skill_registry.list_skills())
                 self.assertIsNone(skill_registry.select_skill("private notes"))
                 self.assertIn("evidence-summary", skill_registry.list_skills())
@@ -70,7 +71,9 @@ class SkillRegistryTests(unittest.TestCase):
                 skills_ui._install("---\nname: personal-brief\ndescription: Prepare a personal brief.\n---\nUse three bullets.\n")
             skills_ui.render_picker("session_skill_selection")
 
-        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp, "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}):
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp,
+                                                                      "DOCUMIND_PUBLIC_WORKSPACE": "true",
+                                                                      "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "false"}):
             first = AppTest.from_function(run_app).run()
             first.button[0].click().run()
             self.assertEqual(len(first.exception), 0)

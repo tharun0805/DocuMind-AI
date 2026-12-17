@@ -2562,10 +2562,8 @@ def render_multi_document_workspace():
 
 
 def main():
-
-    workspace_identity.sync_account_session()
-    if workspace_identity.public_enabled() and not workspace_identity.guard_public_workspace():
-        return
+    from app import browser_skills
+    browser_skills.load()
     general_enabled = workspace_identity.general_enabled()
     if "workspace" not in st.session_state:
         st.session_state.workspace = ("general" if general_enabled and not
