@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from langchain_core.runnables import RunnableLambda
 
-from app.document_state import discard_temp_file, reset_document_state, retained_documents
+from app.document_state import reset_document_state, retained_documents
 from app.prompt_suggestions import _parse_questions, suggested_questions, tailored_questions
 from agents.retriever_agent import contextualize_query
 from memory.session_memory import SessionMemory
@@ -17,14 +17,14 @@ from utils.llm_provider import LLMServiceError, invoke_with_fallback, stream_wit
 
 
 class DocumentStateTests(unittest.TestCase):
-    def test_discard_temp_file_removes_only_upload_temp_paths(self):
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".txt") as handle:
-            temp_path = Path(handle.name)
-        discard_temp_file(str(temp_path))
-        self.assertFalse(temp_path.exists())
-        self.assertTrue(Path("README.md").exists())
-        discard_temp_file("README.md")
-        self.assertTrue(Path("README.md").exists())
+    def test_reset_document_state_never_deletes_a_disk_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "tmp-example.txt"
+            path.write_text("unrelated file", encoding="utf-8")
+            state = {"file_path": str(path), "multi_docs": [{"path": str(path)}]}
+            reset_document_state(state, list)
+            self.assertEqual(path.read_text(encoding="utf-8"), "unrelated file")
+            self.assertEqual(state["file_path"], "")
 
     def test_removing_the_only_upload_clears_document_and_prompts(self):
         state = {

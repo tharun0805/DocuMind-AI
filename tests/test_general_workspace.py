@@ -55,6 +55,26 @@ class GeneralWorkspaceTests(unittest.TestCase):
         self.assertEqual(len(store.list_items("sources")), 1)
         self.assertEqual(len(store.list_items("notes")), 1)
 
+    def test_session_text_budget_is_shared_and_released_on_delete(self):
+        store = SessionWorkspace({})
+        first = store.create_conversation()
+        second = store.create_conversation()
+        with patch("app.session_workspace.MAX_SESSION_MESSAGE_CHARS", 12):
+            store.add_message(first, "user", "first")
+            with self.assertRaisesRegex(ValueError, "Session chat size limit"):
+                store.add_message(second, "user", "second")
+            store.delete_conversation(first)
+            store.add_message(second, "user", "second")
+            store.clear_conversations()
+            self.assertEqual(store.data["message_chars"], 0)
+        with patch("app.session_workspace.MAX_SESSION_SOURCE_CHARS", 10):
+            first_source = store.add_source("first.txt", "123456")
+            with self.assertRaisesRegex(ValueError, "Session knowledge size limit"):
+                store.add_source("second.txt", "78901")
+            store.delete_item("sources", first_source)
+            store.add_source("second.txt", "78901")
+            self.assertEqual(store.data["source_chars"], 5)
+
     def test_session_only_chat_does_not_write_messages(self):
         def run_app():
             from app import main as app_main

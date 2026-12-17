@@ -4,11 +4,24 @@ import uuid
 from datetime import datetime, timezone
 
 
+MAX_SESSION_MESSAGE_CHARS = 2_000_000
+MAX_SESSION_SOURCE_CHARS = 2_000_000
+
+
 class SessionWorkspace:
     def __init__(self, state):
         self.data = state.setdefault("_workspace_data", {
             "conversations": {}, "messages": {}, "sources": {}, "notes": {}, "usage": {},
         })
+        if "message_chars" not in self.data:
+            self.data["message_chars"] = sum(
+                len(message["content"]) + len(message["citations"])
+                for messages in self.data["messages"].values() for message in messages
+            )
+        if "source_chars" not in self.data:
+            self.data["source_chars"] = sum(
+                len(source["content"]) for source in self.data["sources"].values()
+            )
 
     @staticmethod
     def _now():
@@ -39,13 +52,16 @@ class SessionWorkspace:
     def add_message(self, conversation_id, role, content, citations="{}"):
         if role not in {"user", "assistant"} or conversation_id not in self.data["conversations"]:
             raise ValueError("Invalid chat message")
-        if len(self.data["messages"][conversation_id]) >= 200 or len(content) > 50_000:
+        if (len(self.data["messages"][conversation_id]) >= 200 or len(content) > 50_000
+                or len(citations) > 50_000
+                or self.data["message_chars"] + len(content) + len(citations) > MAX_SESSION_MESSAGE_CHARS):
             raise ValueError("Session chat size limit reached")
         now = self._now()
         self.data["messages"][conversation_id].append({
             "id": uuid.uuid4().hex, "role": role, "content": content,
             "citations": citations, "created_at": now,
         })
+        self.data["message_chars"] += len(content) + len(citations)
         chat = self.data["conversations"][conversation_id]
         if role == "user" and chat["title"] == "New chat":
             chat["title"] = content[:64].replace("\n", " ")
@@ -53,12 +69,14 @@ class SessionWorkspace:
 
     def delete_conversation(self, identifier):
         self.data["conversations"].pop(identifier, None)
-        self.data["messages"].pop(identifier, None)
+        for message in self.data["messages"].pop(identifier, []):
+            self.data["message_chars"] -= len(message["content"]) + len(message["citations"])
 
     def clear_conversations(self):
         count = len(self.data["conversations"])
         self.data["conversations"].clear()
         self.data["messages"].clear()
+        self.data["message_chars"] = 0
         return count
 
     def list_items(self, table):
@@ -71,9 +89,13 @@ class SessionWorkspace:
             raise ValueError("No extractable text found in the file")
         if len(self.data["sources"]) >= 100:
             raise ValueError("Knowledge source limit reached")
+        stored_content = content[:500_000]
+        if self.data["source_chars"] + len(stored_content) > MAX_SESSION_SOURCE_CHARS:
+            raise ValueError("Session knowledge size limit reached")
         identifier = uuid.uuid4().hex
         self.data["sources"][identifier] = {"id": identifier, "name": name[:255],
-                                             "content": content[:500_000], "created_at": self._now()}
+                                             "content": stored_content, "created_at": self._now()}
+        self.data["source_chars"] += len(stored_content)
         return identifier
 
     def add_note(self, content):
@@ -89,7 +111,9 @@ class SessionWorkspace:
     def delete_item(self, table, identifier):
         if table not in {"sources", "notes"}:
             raise ValueError("Invalid item type")
-        self.data[table].pop(identifier, None)
+        removed = self.data[table].pop(identifier, None)
+        if table == "sources" and removed:
+            self.data["source_chars"] -= len(removed["content"])
 
     def reserve_chat_request(self, daily_limit=50):
         if not 1 <= daily_limit <= 10_000:
