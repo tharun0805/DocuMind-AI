@@ -29,9 +29,9 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 
 **Skills across the workspace**
 - Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
-- Open **Skills** from either chat mode to create, import, edit, and delete skills. A private local deployment saves custom Skills in `data/skills/`. These Skills are shared by anyone who can access that same local server, so keep local mode private. Anonymous public mode saves custom Skills in the browser profile's site storage. Other browser profiles do not receive them, but people using the same browser profile can access the same Skills.
+- Open **Skills** from either chat mode to create, import, edit, and delete skills. Custom Skills stay in server memory for the active session. Other sessions cannot see them, and they disappear when that session ends or the server restarts.
 - Import a UTF-8 file named `SKILL.md` (maximum 16 KB). This release reads its Markdown instructions and standard YAML metadata. It does not execute scripts, load referenced files, or grant the `allowed-tools` field any permissions.
-- Browser-saved Skills survive a new chat session in the same browser profile. Clearing site data, using another browser or device, or opening a private browsing window starts with a separate Skills library.
+- Built-in Skills in `skills/` remain available in every session. Older custom Skill files under `data/skills/` are no longer loaded; review those files separately before deleting them.
 
 Example `SKILL.md`:
 
@@ -49,7 +49,7 @@ Summarize the goal, key decisions, owners, deadlines, and open questions.
 
 ### Anonymous public workspace
 
-The public workspace is off until `DOCUMIND_PUBLIC_WORKSPACE=true` is set. Visitors then use **Chat** and **Documents** without signing in. Each browser session owns its chats, documents, notes, and sources. Custom Skills persist only in that visitor's browser. Switching modes preserves the active session's content. The older `DOCUMIND_PUBLIC_GENERAL_CHAT` flag is still recognized for existing deployments and enables the same workspace.
+The public workspace is off until `DOCUMIND_PUBLIC_WORKSPACE=true` is set. Visitors then use **Chat** and **Documents** without signing in. Each browser session owns its chats, documents, notes, sources, and custom Skills. Switching modes preserves the active session's content. The older `DOCUMIND_PUBLIC_GENERAL_CHAT` flag is still recognized for existing deployments and enables the same workspace.
 
 Store provider keys in deployment secrets and test with two separate browser sessions: each must see only its own session content. General Chat requests are limited to 50 per browser session per UTC day by default; set `DOCUMIND_DAILY_CHAT_LIMIT` to change this. A visitor can reset a browser session, so this limit is not a sufficient abuse control for a public deployment. Configure a deployment-wide request budget, network rate limiting, and provider spending limits before broad public access. Existing account databases from earlier branches are not used by this workspace; review and remove them separately if needed.
 
@@ -216,7 +216,7 @@ docker-compose down
 
 ## Streamlit Cloud Deployment
 
-Public Chat and Documents keep each visitor's content in server memory for that browser session; custom Skills are saved in the visitor's browser. Set `DOCUMIND_PUBLIC_WORKSPACE=true` to enable the public workspace. Before broad public access, configure deployment-wide rate limiting and provider spending limits as described above. The Docker Compose port is bound to localhost by default.
+Public Chat and Documents keep each visitor's content, including custom Skills, in server memory for that browser session. Set `DOCUMIND_PUBLIC_WORKSPACE=true` to enable the public workspace. Before broad public access, configure deployment-wide rate limiting and provider spending limits as described above. The Docker Compose port is bound to localhost by default.
 
 To deploy the app publicly for free:
 

@@ -4,7 +4,7 @@
 
 The document workspace supports PDF, DOCX, PPTX, spreadsheet, CSV, and TXT ingestion; hybrid BM25 and vector retrieval; cited document Q&A; multi-document comparison; charts, quizzes, summaries, exports, and voice input. General Chat adds session conversations and search, a session knowledge library, notes, Groq/Gemini selection, optional keyless web evidence, a prompt library, and response controls. Both chat modes can select instruction-only Skills; local mode can create and import `SKILL.md` files.
 
-Chat and Documents share navigation and session state. Uploaded bytes, extracted text, search indexes, conversations, sources, notes, and answers stay in server memory for that session. Public mode is anonymous and saves custom Skills only in the visitor's browser. Local mode saves custom Skills in `data/skills/`. Abuse controls and production load testing remain to be completed before broad public use.
+Chat and Documents share navigation and session state. Uploaded bytes, extracted text, search indexes, conversations, sources, notes, answers, and custom Skills stay in server memory for that session. Built-in Skills are read from the repository. Abuse controls and production load testing remain to be completed before broad public use.
 
 ## P0: shared deployment foundation
 
