@@ -32,6 +32,8 @@ def custom_skills_enabled():
 def _parse(raw, slug=None, *, builtin):
     if len(raw.encode("utf-8")) > MAX_SKILL_BYTES:
         raise ValueError("Skill must be smaller than 16 KB")
+    # Some editors prepend a UTF-8 BOM. It is an encoding marker, not Skill content.
+    raw = raw.removeprefix("\ufeff")
     match = re.fullmatch(r"---\n(.*?)\n---\n(.*)", raw.replace("\r\n", "\n"), re.DOTALL)
     if not match:
         raise ValueError("Skill must start with YAML metadata between --- lines")

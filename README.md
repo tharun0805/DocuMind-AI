@@ -29,7 +29,7 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 
 **Skills across the workspace**
 - Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
-- Open **Skills** from either chat mode to create, import, edit, and delete skills. A private local deployment saves custom Skills in `data/skills/`. Anonymous public mode saves custom Skills in that visitor's browser storage.
+- Open **Skills** from either chat mode to create, import, edit, and delete skills. A private local deployment saves custom Skills in `data/skills/`. These Skills are shared by anyone who can access that same local server, so keep local mode private. Anonymous public mode saves custom Skills in the browser profile's site storage. Other browser profiles do not receive them, but people using the same browser profile can access the same Skills.
 - Import a UTF-8 file named `SKILL.md` (maximum 16 KB). This release reads its Markdown instructions and standard YAML metadata. It does not execute scripts, load referenced files, or grant the `allowed-tools` field any permissions.
 - Browser-saved Skills survive a new chat session in the same browser profile. Clearing site data, using another browser or device, or opening a private browsing window starts with a separate Skills library.
 

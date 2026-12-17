@@ -52,6 +52,14 @@ class SkillRegistryTests(unittest.TestCase):
             self.assertEqual(skill["instructions"], "# Report\nWrite a clear report.")
             self.assertEqual(skill_registry.list_skills()["report-writer"]["raw"], raw)
 
+    def test_imports_utf8_bom_skill_as_plain_markdown(self):
+        raw = "---\nname: bom-example\ndescription: A test skill.\n---\nUse two bullets.\n"
+        with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp,
+                                                                      "DOCUMIND_PUBLIC_WORKSPACE": "false"}):
+            imported = skill_registry.save_skill("\ufeff" + raw)
+            self.assertEqual(imported["raw"], raw)
+            self.assertEqual(skill_registry.list_skills()["bom-example"]["instructions"], "Use two bullets.")
+
     def test_public_mode_does_not_load_custom_skills(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict("os.environ", {"DOCUMIND_DATA_DIR": temp, "DOCUMIND_ENABLE_GENERAL_WORKSPACE": "true"}):
             skill_registry.create_skill("Private notes", "Private workflow", "Use my own format.", "private notes")

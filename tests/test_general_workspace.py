@@ -122,6 +122,32 @@ class GeneralWorkspaceTests(unittest.TestCase):
                 {"title": "Example", "url": "https://example.com", "snippet": "A result"}
             ])
 
+    def test_general_prompt_uses_user_provided_facts_without_claiming_verification(self):
+        question = "Summarize this: Project Atlas launches in June 2030."
+        with patch("app.general_service._call_provider", return_value="Project Atlas launches in June 2030.") as provider:
+            answer, _ = general_service.answer(question, [], [], [], provider="Groq")
+        self.assertEqual(answer, "Project Atlas launches in June 2030.")
+        prompt = provider.call_args.args[0]
+        self.assertIn("use them directly", prompt)
+        self.assertIn("Never imply you independently verified user-provided facts", prompt)
+        self.assertIn(question, prompt)
+
+    def test_auto_provider_retries_refusal_with_user_provided_facts(self):
+        question = "Describe Atlas in two bullets. It is a synthetic project with a June 2030 launch."
+        responses = ["I don't have any reliable information about Atlas.",
+                     "- Atlas is a synthetic project.\n- Its launch is in June 2030."]
+        with patch("app.general_service._call_provider", side_effect=responses) as provider:
+            answer, metadata = general_service.answer(question, [], [], [], provider="Auto")
+        self.assertIn("June 2030", answer)
+        self.assertEqual(metadata["provider"], "Gemini")
+        self.assertEqual([call.args[1] for call in provider.call_args_list], ["Groq", "Gemini"])
+
+    def test_unknown_fact_refusal_is_not_retried(self):
+        with patch("app.general_service._call_provider", return_value="I don't have any reliable information.") as provider:
+            answer, _ = general_service.answer("What is the Atlas launch date?", [], [], [], provider="Auto")
+        self.assertIn("don't have", answer)
+        provider.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
