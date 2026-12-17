@@ -57,8 +57,8 @@ def _delete(slug):
 def render_library():
     st.title("Skills")
     st.caption("Reusable instructions for chats. Skills guide answers; they cannot run code or add tools.")
-    st.caption("Custom skills are saved locally." if skill_registry.custom_skills_enabled()
-               else "Custom skills are saved in this browser, including after the chat session ends.")
+    st.caption("Custom Skills are saved on this server for its single-user local workspace." if skill_registry.custom_skills_enabled()
+               else "Custom Skills are saved in this browser profile, including after the chat session ends.")
     if st.session_state.get("_browser_skill_error"):
         st.error(st.session_state._browser_skill_error)
     skills = catalog()
