@@ -1,8 +1,8 @@
-"""Instruction-only Skills for the local General Chat workspace.
+"""Instruction-only Skills for both chat modes.
 
 Skills are Markdown playbooks. This module never executes scripts or follows
-paths supplied by a skill. Public custom skills are kept in Streamlit session
-state by the UI; persistent multi-user storage needs user-scoped records.
+paths supplied by a skill. Local Skills are saved on disk; anonymous public
+Skills are saved in the visitor's browser by the UI.
 """
 
 import os
@@ -24,9 +24,8 @@ def custom_dir():
 
 
 def custom_skills_enabled():
-    """User-created skills stay local until authenticated user storage exists."""
-    return (os.getenv("DOCUMIND_ENABLE_GENERAL_WORKSPACE", "false").lower() == "true"
-            and os.getenv("DOCUMIND_PUBLIC_GENERAL_CHAT", "false").lower() != "true"
+    """Use server files only for a private local workspace."""
+    return (os.getenv("DOCUMIND_PUBLIC_GENERAL_CHAT", "false").lower() != "true"
             and os.getenv("DOCUMIND_PUBLIC_WORKSPACE", "false").lower() != "true")
 
 

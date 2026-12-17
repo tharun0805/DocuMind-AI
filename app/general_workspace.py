@@ -91,13 +91,6 @@ def _sidebar():
                     st.rerun()
         st.divider()
         st.selectbox("Provider", ["Auto", "Groq", "Gemini"], key="general_provider")
-        if workspace_identity.public_enabled():
-            with st.popover("Delete saved skills and old account data", use_container_width=True):
-                st.warning("Permanently deletes your saved skills and data from earlier versions.")
-                if st.button("Confirm: delete saved account data", type="primary"):
-                    from app.workspace_postgres import UserWorkspace
-                    UserWorkspace(workspace_identity.current_account_id(), workspace_identity.database_url()).delete_all_data()
-                    st.rerun()
 
 
 def _sources_page():
@@ -255,8 +248,6 @@ def _chat_page():
 
 def render():
     st.markdown(STYLE, unsafe_allow_html=True)
-    if workspace_identity.public_enabled() and not workspace_identity.guard_public_workspace():
-        return
     try:
         _initialize()
     except Exception:

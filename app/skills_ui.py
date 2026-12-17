@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from app import skill_registry, workspace_identity
+from app import browser_skills, skill_registry, workspace_identity
 
 
 def _session_skills():
@@ -11,29 +11,9 @@ def _session_skills():
     return st.session_state.skill_session_catalog
 
 
-def _account_repo():
-    account = workspace_identity.current_account_id()
-    dsn = workspace_identity.database_url() if account else None
-    if not account or not dsn:
-        return None
-    from app.workspace_postgres import UserWorkspace
-    return UserWorkspace(account, dsn)
-
-
 def catalog():
     skills = skill_registry.list_skills()
-    repo = _account_repo()
-    if repo:
-        account_skills = {}
-        for row in repo.list_skill_files():
-            try:
-                skill = skill_registry.parse_skill(row["raw"])
-                if skill["id"] == row["id"] and skill["id"] not in skills:
-                    account_skills[skill["id"]] = skill
-            except ValueError:
-                continue
-        return {**skills, **account_skills}
-    return skills if skill_registry.custom_skills_enabled() else {**skills, **_session_skills()}
+    return skills if skill_registry.custom_skills_enabled() else {**_session_skills(), **skills}
 
 
 def select_skill(question, selected="Auto"):
@@ -41,15 +21,8 @@ def select_skill(question, selected="Auto"):
 
 
 def _install(raw, replacing=None):
-    repo = _account_repo()
-    if repo:
-        skill = skill_registry.parse_skill(raw)
-        if replacing and skill["id"] != replacing:
-            raise ValueError("Keep the skill name unchanged when editing")
-        if not replacing and skill["id"] in catalog():
-            raise ValueError("A skill with this name already exists")
-        repo.save_skill_file(skill["id"], raw, overwrite=bool(replacing))
-        return skill
+    if workspace_identity.public_enabled() and st.session_state.get("_browser_skill_command"):
+        raise ValueError("Wait for the previous Skill to finish saving")
     if skill_registry.custom_skills_enabled():
         return (skill_registry.replace_skill(replacing, raw) if replacing else skill_registry.save_skill(raw))
     skill = skill_registry.parse_skill(raw)
@@ -63,28 +36,31 @@ def _install(raw, replacing=None):
     if not replacing and len(session) >= skill_registry.MAX_SKILLS:
         raise ValueError("Skill limit reached")
     session[skill["id"]] = skill
+    if workspace_identity.public_enabled():
+        browser_skills.queue_save(skill)
     return skill
 
 
 def _delete(slug):
-    repo = _account_repo()
-    if repo:
-        repo.delete_skill_file(slug)
-        return
+    if workspace_identity.public_enabled() and st.session_state.get("_browser_skill_command"):
+        raise ValueError("Wait for the previous Skill to finish saving")
     if skill_registry.custom_skills_enabled():
         skill_registry.delete_skill(slug)
     else:
         if slug not in _session_skills():
             raise ValueError("Session skill not found")
         del _session_skills()[slug]
+        if workspace_identity.public_enabled():
+            browser_skills.queue_delete(slug)
 
 
 def render_library():
     st.title("Skills")
     st.caption("Reusable instructions for chats. Skills guide answers; they cannot run code or add tools.")
-    st.caption("Custom skills are saved to your account." if _account_repo()
-               else ("Custom skills are saved locally." if skill_registry.custom_skills_enabled()
-                     else "Custom skills last only for this browser session."))
+    st.caption("Custom skills are saved locally." if skill_registry.custom_skills_enabled()
+               else "Custom skills are saved in this browser, including after the chat session ends.")
+    if st.session_state.get("_browser_skill_error"):
+        st.error(st.session_state._browser_skill_error)
     skills = catalog()
     for skill in skills.values():
         with st.expander(f"{skill['display_name']} · {'Built-in' if skill['builtin'] else 'Custom'}"):

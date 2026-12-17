@@ -18,19 +18,19 @@ It uses a multi-agent AI system that intelligently routes your question to the r
 
 ## Features
 
-**General workspace (local single-user mode)**
-- Enable it on a private local deployment with `DOCUMIND_ENABLE_GENERAL_WORKSPACE=true` in `.env`. It is disabled when unset, including on public deployments.
+**Chat workspace**
+- Enable it locally with `DOCUMIND_ENABLE_GENERAL_WORKSPACE=true` in `.env`. Anonymous public access has a separate deployment flag and is disabled by default.
 - Chat without a document, search this session's conversations, and manage session knowledge sources and notes
 - Choose Groq or Gemini; `Auto` tries Groq then Gemini
 - Opt into keyless web search for web evidence and source links shown during the active session; results depend on public search service availability
 - Use response mode, audience, and depth controls, plus starter prompts
-- Chats, uploaded content, sources, notes, and generated answers stay in server memory for the active browser session. Switching between Chat and Documents keeps them available. Signing out, ending the session, or restarting the server clears them. The app does not save new chat or document content to a local database or temporary upload file.
+- Chats, uploaded content, sources, notes, and generated answers stay in server memory for the active browser session. Switching between Chat and Documents keeps them available. Ending the session or restarting the server clears them. The app does not save new chat or document content to a local database or temporary upload file.
 
 **Skills across the workspace**
 - Choose a built-in skill from the **Skill** picker. **Auto** matches phrases declared by each skill; an explicit choice applies that skill to written answers.
-- Open **Skills** from either chat mode to create, import, edit, and delete skills. On a private local deployment (`DOCUMIND_ENABLE_GENERAL_WORKSPACE=true`), the workspace uses the saved library in `data/skills/`.
+- Open **Skills** from either chat mode to create, import, edit, and delete skills. A private local deployment saves custom Skills in `data/skills/`. Anonymous public mode saves custom Skills in that visitor's browser storage.
 - Import a UTF-8 file named `SKILL.md` (maximum 16 KB). This release reads its Markdown instructions and standard YAML metadata. It does not execute scripts, load referenced files, or grant the `allowed-tools` field any permissions.
-- Signed-in public users save personal skills to PostgreSQL and can use the same library in both chat modes.
+- Browser-saved Skills survive a new chat session in the same browser profile. Clearing site data, using another browser or device, or opening a private browsing window starts with a separate Skills library.
 
 Example `SKILL.md`:
 
@@ -46,16 +46,11 @@ metadata:
 Summarize the goal, key decisions, owners, deadlines, and open questions.
 ```
 
-### Public workspace with saved personal Skills
+### Anonymous public workspace
 
-The public workspace is off until `DOCUMIND_PUBLIC_WORKSPACE=true` is set. In this mode, every visitor signs in through OpenID Connect before using either **Chat** or **Documents**. The two modes share one account and one Skills library. Only custom Skills are saved under the provider's stable account ID in PostgreSQL. Chats, uploaded documents, extracted text, sources, notes, and answers stay in server memory for the active session. The public mode takes precedence if both workspace flags are set. The older `DOCUMIND_PUBLIC_GENERAL_CHAT` flag is still recognized for existing deployments and now gates the entire app.
+The public workspace is off until `DOCUMIND_PUBLIC_WORKSPACE=true` is set. Visitors then use **Chat** and **Documents** without signing in. Each browser session owns its chats, documents, notes, and sources. Custom Skills persist only in that visitor's browser. Switching modes preserves the active session's content. The older `DOCUMIND_PUBLIC_GENERAL_CHAT` flag is still recognized for existing deployments and enables the same workspace.
 
-1. Create a managed PostgreSQL database for custom Skills with backups and a TLS connection string containing `sslmode=require` (or `verify-ca` / `verify-full`).
-2. Create a **Web application** OAuth client in Google Cloud. Add your app's exact callback URL as an authorized redirect URI, for example `https://documind-ai.streamlit.app/oauth2callback`.
-3. Set the values from [`.streamlit/secrets.toml.example`](.streamlit/secrets.toml.example) in your deployment's secret manager. Generate a strong random `cookie_secret`. Keep the database URL, client secret, and cookie secret out of Git and chat messages.
-4. Set `DOCUMIND_PUBLIC_WORKSPACE=true` and `DOCUMIND_ENABLE_GENERAL_WORKSPACE=false` in deployment secrets. Restart the app and test both chat modes with two different Google accounts: each account must see only its own saved Skills and its own session content.
-
-The app refuses public access to both modes when OIDC or a TLS PostgreSQL URL is missing. Users can delete saved Skills and any account data left by earlier versions from the Chat sidebar. General Chat requests are limited to 50 per browser session per UTC day by default; set `DOCUMIND_DAILY_CHAT_LIMIT` to change this. A server-side per-account abuse limit and a quota spanning both modes remain necessary before broad public use. Existing `data/workspace.sqlite3` files from older versions are not read or modified by this release; review and remove them separately if they contain data you no longer want.
+Store provider keys in deployment secrets and test with two separate browser sessions: each must see only its own session content. General Chat requests are limited to 50 per browser session per UTC day by default; set `DOCUMIND_DAILY_CHAT_LIMIT` to change this. A visitor can reset a browser session, so this limit is not a sufficient abuse control for a public deployment. Configure a deployment-wide request budget, network rate limiting, and provider spending limits before broad public access. Existing account databases from earlier branches are not used by this workspace; review and remove them separately if needed.
 
 For a prioritized list of production features, integrations, and deployment work, see [Product roadmap](docs/PRODUCT_ROADMAP.md).
 
@@ -220,7 +215,7 @@ docker-compose down
 
 ## Streamlit Cloud Deployment
 
-The general workspace uses one shared local database. Do not enable it on a public deployment with multiple users until authentication and workspace isolation are implemented. The Docker Compose port is bound to localhost by default.
+Public Chat and Documents keep each visitor's content in server memory for that browser session; custom Skills are saved in the visitor's browser. Set `DOCUMIND_PUBLIC_WORKSPACE=true` to enable the public workspace. Before broad public access, configure deployment-wide rate limiting and provider spending limits as described above. The Docker Compose port is bound to localhost by default.
 
 To deploy the app publicly for free:
 
