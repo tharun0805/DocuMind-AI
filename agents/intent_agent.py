@@ -1,5 +1,3 @@
-import re
-
 from loguru import logger
 
 
@@ -31,9 +29,9 @@ def classify_intent(question: str) -> str:
     ]
 
     for kw in computational:
-        if re.search(r"(?<!\w)" + re.escape(kw) + r"(?!\w)", ql):
+        if kw in ql:
             return "computational"
     for kw in summary:
-        if re.search(r"(?<!\w)" + re.escape(kw) + r"(?!\w)", ql):
+        if kw in ql:
             return "summary"
     return "factual"
