@@ -1,3 +1,5 @@
+import re
+
 from loguru import logger
 
 
@@ -29,6 +31,8 @@ def classify_intent(question: str) -> str:
     ]
 
     for kw in computational:
+        if kw == "sum" and not re.search(r"\bsum\b", ql):
+            continue
         if kw in ql:
             return "computational"
     for kw in summary:

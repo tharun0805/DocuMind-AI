@@ -95,6 +95,16 @@ class LangSmithEvaluationTests(unittest.TestCase):
         self.assertEqual(answer_facts(row["inputs"], answer,
                                       row["reference_outputs"])["score"], 0)
 
+    def test_synthetic_intents_do_not_confuse_summarize_with_sum(self):
+        from agents.intent_agent import classify_intent
+
+        for row in examples():
+            with self.subTest(case_id=row["inputs"]["case_id"]):
+                self.assertEqual(classify_intent(row["inputs"]["question"]),
+                                 row["reference_outputs"]["expected_intent"])
+        self.assertEqual(classify_intent("What is the sum of the two budgets?"),
+                         "computational")
+
 
 if __name__ == "__main__":
     unittest.main()
