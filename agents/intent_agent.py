@@ -6,7 +6,7 @@ def classify_intent(question: str) -> str:
     Classify question intent purely by question pattern.
     NO hardcoded domain terms. Works for ANY document type.
     """
-    logger.debug(f"Classifying intent: {question[:50]}")
+    logger.debug("Classifying question intent")
     ql = question.lower()
 
     computational = [

@@ -32,7 +32,7 @@ def invoke_with_fallback(prompt_template: str, inputs: dict, temp: float = 0.3) 
             raise ValueError("empty response")
         except Exception as exc:
             log = logger.debug if str(exc) == "empty response" else logger.warning
-            log(f"{name} request failed: {type(exc).__name__}: {exc}")
+            log(f"{name} request failed: {type(exc).__name__}")
             failures.append(str(exc).lower())
 
     if any(any(token in error for token in ("401", "403", "invalid api key", "authentication")) for error in failures):
@@ -64,7 +64,7 @@ def stream_with_fallback(prompt_text: str, temp: float = 0.2):
             raise ValueError("empty response")
         except Exception as exc:
             log = logger.debug if str(exc) == "empty response" else logger.warning
-            log(f"{name} streaming request failed: {type(exc).__name__}: {exc}")
+            log(f"{name} streaming request failed: {type(exc).__name__}")
             if emitted:
                 raise LLMServiceError("The AI connection stopped during this answer. Please try again.") from exc
             errors.append(str(exc).lower())
@@ -93,7 +93,7 @@ def _groq_llm(temperature: float = 0.3):
         logger.info("[LLM] Groq instance cached")
         return llm
     except Exception as e:
-        logger.warning(f"[LLM] Groq init failed: {e}")
+        logger.warning(f"[LLM] Groq init failed: {type(e).__name__}")
         return None
  
  
@@ -111,7 +111,7 @@ def _gemini_llm(temperature: float = 0.3):
         logger.info("[LLM] Gemini 2.5 Flash instance cached")
         return llm
     except Exception as e:
-        logger.warning(f"[LLM] Gemini init failed: {e}")
+        logger.warning(f"[LLM] Gemini init failed: {type(e).__name__}")
         return None
  
  

@@ -273,7 +273,7 @@ def run_dataframe_agent(question: str, file_path: str, file_bytes: bytes | None 
             "question": question, "df_info": df_info, "sample": sample})
         return execute_plan(df, parse_plan(out.content))
     except InvalidDataframePlan as exc:
-        logger.warning(f"Rejected DataFrame plan: {exc}")
+        logger.warning(f"Rejected DataFrame plan: {type(exc).__name__}")
         return "I couldn't calculate that from the available columns. Please name the column and operation."
     except Exception as exc:
         logger.warning(f"DataFrame operation unavailable: {type(exc).__name__}")

@@ -5,7 +5,7 @@ from loguru import logger
 
 
 def needs_clarification(question: str) -> dict:
-    logger.info(f"Checking clarification for: {question}")
+    logger.info("Checking clarification")
 
     prompt = PromptTemplate(
         input_variables=["question"],

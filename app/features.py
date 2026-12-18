@@ -11,7 +11,7 @@ def generate_answer(
     answer_mode: str = "detailed",
     doc_text: str = "",
 ) -> dict:
-    logger.debug(f"QA: mode={answer_mode} q={question[:60]}")
+    logger.debug("Generating document answer")
  
     mode_instructions = {
         "detailed":  "Give a focused, well-structured answer with all relevant details.",
@@ -84,7 +84,7 @@ ANSWER:"""
                 logger.warning(f"Rate limit attempt {attempt+1}, waiting {30*(attempt+1)}s")
                 time.sleep(30 * (attempt + 1))
             else:
-                logger.error(f"QA agent error: {e}")
+                logger.error(f"QA agent error: {type(e).__name__}")
                 if attempt == 2:
                     break
  

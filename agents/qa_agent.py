@@ -43,7 +43,7 @@ def generate_answer(
     doc_text: str = "",
     skill=None,
 ) -> dict:
-    logger.debug(f"QA: mode={answer_mode} q={question[:60]}")
+    logger.debug("Generating document answer")
 
     mode_instructions = {
         "detailed":  "Write a thorough, well-structured answer with all relevant details.",

@@ -19,7 +19,7 @@ def reciprocal_rank_fusion(
 
 
 def hybrid_search(query: str, k: int = 12) -> list[str]:
-    logger.debug(f"Hybrid search: {query[:50]}")
+    logger.debug("Hybrid search started")
 
     vector_results = []
     try:
@@ -28,12 +28,12 @@ def hybrid_search(query: str, k: int = 12) -> list[str]:
         if faiss_enabled():
             vector_results = vector_search(query, k=k)
     except Exception as e:
-        logger.warning(f"Vector search failed: {e}")
+        logger.warning(f"Vector search failed: {type(e).__name__}")
 
     try:
         bm25_results = bm25_search(query, k=k)
     except Exception as e:
-        logger.warning(f"BM25 search failed: {e}")
+        logger.warning(f"BM25 search failed: {type(e).__name__}")
         bm25_results = []
 
     if not vector_results and not bm25_results:

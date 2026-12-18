@@ -38,7 +38,7 @@ def validate_file(file_path: str) -> tuple[bool, str]:
  
     # Existence check
     if not path.exists():
-        logger.warning(f"[VALIDATOR] File not found: {file_path}")
+        logger.warning("[VALIDATOR] File not found")
         return False, "File not found. Please upload again."
  
     # Extension check
@@ -53,7 +53,7 @@ def validate_file(file_path: str) -> tuple[bool, str]:
     # Empty file check
     size = path.stat().st_size
     if size == 0:
-        logger.warning(f"[VALIDATOR] Empty file: {file_path}")
+        logger.warning("[VALIDATOR] Empty file")
         return False, "The uploaded file is empty. Please upload a valid document."
 
     if size > MAX_DOCUMENT_BYTES:
