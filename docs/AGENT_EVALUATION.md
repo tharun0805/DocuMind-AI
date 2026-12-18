@@ -1,24 +1,79 @@
-# Agent evaluation
+# Agent and RAG evaluation
 
-Run the synthetic, offline evaluation locally:
+The evaluation suite uses the versioned, invented cases in
+`evaluation/rag_cases.json`. The dataset includes answerable questions,
+unanswerable questions, distractor passages, a two-fact summary, and a
+spreadsheet routing case. Review the annotations when adding cases; an
+incorrect gold passage makes the metric misleading. Never add user uploads,
+chat history, credentials, or private Skills to this dataset.
+
+## Offline CI gate
 
 ```powershell
 python -m evaluation.agent_eval
 ```
 
-This checks intent classification, routing, and in-memory document retrieval. It
-uses invented documents in `evaluation/agent_eval.py`, makes no provider calls,
-prints only case IDs and pass/fail checks, and exits nonzero if a check fails.
-CI runs this offline suite through `unittest`.
+This calls the application's real intent classifier, planner, and in-memory
+BM25 document index. It does not use an API key or call an LLM. CI fails if
+intent, route, hit@3, recall@3, or reciprocal rank@3 regress from 1. The
+JSON output includes aggregate metrics and numeric case scores only.
 
-To include generated-answer checks, explicitly run:
+Metrics:
+
+- `hit_at_3`: at least one expected passage is in the first three results.
+- `recall_at_3`: fraction of expected passages retrieved in those results.
+- `mrr_at_3`: reciprocal rank of the first expected passage.
+- `precision_at_3`: fraction of retrieved passages marked relevant. It is
+  reported, not hard-gated, because the index returns supporting and
+  distractor passages from these tiny fixtures.
+- `intent` and `route`: match the dataset's expected agent decisions.
+
+## Optional generated-answer evaluation
 
 ```powershell
 python -m evaluation.agent_eval --live
+python -m evaluation.agent_eval --live --judge
 ```
 
-Live mode sends only the included synthetic questions and excerpts to the
-configured Groq or Google provider. It checks required answer phrases and
-abstention wording, not every factual claim or citation. Review failed answers
-manually before changing RAG prompts or retrieval. Never put user documents,
-chat history, API keys, or private Skills in the fixtures.
+`--live` calls the application's document QA agent through the configured
+Groq or Google provider, using only synthetic questions and excerpts. It
+checks required answer phrases, forbidden distractor facts, abstention for a
+missing fact, and the precision and recall of the evidence excerpts returned
+by the agent. These checks are useful regression signals but are not a proof
+of full factual correctness.
+
+`--judge` adds a second LLM call per answer. The judge returns separate
+0-or-1 correctness and groundedness scores. Invalid judge output scores zero.
+The same configured provider may answer and judge, so the scores are
+subjective and can share model bias. Manually inspect failures before editing
+prompts or retrieval. Live evaluation is opt-in because it incurs provider
+calls and cost; CI runs only offline checks.
+
+The current QA agent returns evidence excerpts rather than claim-linked
+citations. `evidence_precision` and `evidence_recall` therefore measure
+whether the returned excerpts match the gold passages; they do not prove
+that each answer sentence has a valid citation. Claim-level citation scoring
+requires a citation contract in the answer path and an annotated claim set.
+
+## Compare runs
+
+Reports are printed by default and are not stored. To save a content-free
+baseline intentionally:
+
+```powershell
+python -m evaluation.agent_eval --report offline-baseline.json
+python -m evaluation.agent_eval --baseline offline-baseline.json
+```
+
+The report command refuses to overwrite an existing file. A comparison
+requires the same dataset version and same metrics; any metric drop greater
+than 0.05 fails the command. Keep report files out of Git unless reviewed.
+Changing the dataset version requires making a new baseline.
+
+## Limits
+
+The fixtures are deliberately small and synthetic. The offline test uses the
+lexical index, not the optional embedding build; it does not measure document
+parsing, long-context behavior, streaming answers, or real-world answer
+quality. Expand the dataset with reviewed synthetic cases for those paths
+before treating the scores as a release-quality benchmark.
