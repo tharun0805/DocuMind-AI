@@ -1,5 +1,22 @@
 # Agent and RAG evaluation
 
+## Use it in DocuMind
+
+Run the local Streamlit app and choose **Evaluation** in the sidebar, next to
+Chat and Documents. Select **Run evaluation** for the offline benchmark. The
+page shows headline scores, all other metrics, and expandable results for
+each synthetic question. Use **Use this run as session baseline** to compare
+later runs, or **Clear session results** to remove the report and baseline.
+
+To score generated answers, check **Include generated answers**, optionally
+check **Also ask an AI judge**, then select **Run evaluation**. This is an
+explicit provider call using only the invented test cases. The page is
+available in local mode and is hidden in public mode. Reports and baselines
+exist only in the current Streamlit session; this page writes no files.
+
+The command-line runner below remains for automated CI checks. You do not
+need it to use the Evaluation page.
+
 The evaluation suite uses the versioned, invented cases in
 `evaluation/rag_cases.json`. The dataset includes answerable questions,
 unanswerable questions, distractor passages, a two-fact summary, and a

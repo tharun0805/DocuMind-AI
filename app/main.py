@@ -2569,6 +2569,13 @@ def main():
             (st.session_state.get("doc_ready") or st.session_state.get("_process_clicked")) else "document")
     if not general_enabled and st.session_state.workspace == "general":
         st.session_state.workspace = "document"
+    if st.session_state.workspace == "evaluation":
+        if workspace_identity.public_enabled():
+            st.session_state.workspace = "document"
+        else:
+            from app.evaluation_page import render
+            render()
+            return
     if st.session_state.workspace == "general":
         from app.general_workspace import render
         render()

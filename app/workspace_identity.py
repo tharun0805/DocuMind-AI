@@ -17,17 +17,18 @@ def general_enabled():
 
 
 def render_workspace_navigation():
-    """Keep Chat and Documents in the same browser session."""
-    if not general_enabled():
-        return
+    """Navigate without resetting the active chat or uploaded documents."""
     st.caption("DOCUMIND WORKSPACE")
-    active = st.session_state.get("workspace", "general")
-    general, documents = st.columns(2)
-    if general.button("Chat", key=f"workspace_chat_{active}", use_container_width=True,
-                      type="primary" if active == "general" else "secondary"):
-        st.session_state.workspace = "general"
-        st.rerun()
-    if documents.button("Documents", key=f"workspace_documents_{active}", use_container_width=True,
-                        type="primary" if active == "document" else "secondary"):
-        st.session_state.workspace = "document"
-        st.rerun()
+    active = st.session_state.get("workspace", "document")
+    choices = []
+    if general_enabled():
+        choices.append(("Chat", "general", "chat"))
+    choices.append(("Documents", "document", "documents"))
+    # Evaluations can call a paid provider. Keep this page out of public mode.
+    if not public_enabled():
+        choices.append(("Evaluation", "evaluation", "evaluation"))
+    for column, (label, target, key) in zip(st.columns(len(choices)), choices):
+        if column.button(label, key=f"workspace_{key}_{active}", use_container_width=True,
+                         type="primary" if active == target else "secondary"):
+            st.session_state.workspace = target
+            st.rerun()
