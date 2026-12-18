@@ -4,6 +4,7 @@ import argparse
 import os
 import re
 import sys
+import unicodedata
 
 from dotenv import load_dotenv
 
@@ -97,8 +98,16 @@ def retrieval_mrr_at_3(inputs, outputs, reference_outputs):
     return {"key": "retrieval_mrr_at_3", "score": score}
 
 
+def _normalize_fact_text(value):
+    """Ignore formatting differences without changing the asserted facts."""
+    normalized = unicodedata.normalize("NFKC", str(value)).casefold()
+    normalized = re.sub(r"(?<=\d)[,\s](?=\d{3}\b)", "", normalized)
+    normalized = re.sub(r"[*_`]", "", normalized)
+    return re.sub(r"\s+", " ", normalized)
+
+
 def answer_facts(inputs, outputs, reference_outputs):
-    answer = str(outputs.get("answer", "")).casefold()
+    answer = _normalize_fact_text(outputs.get("answer", ""))
     required = reference_outputs["required_phrases"]
     forbidden = reference_outputs["forbidden_phrases"]
     if reference_outputs["should_abstain"]:
@@ -107,8 +116,8 @@ def answer_facts(inputs, outputs, reference_outputs):
             r"no (?:launch date|date|information)|cannot determine|"
             r"do not know|don't know|insufficient (?:evidence|information))\b", answer))
     else:
-        passed = all(phrase.casefold() in answer for phrase in required)
-    passed = passed and not any(phrase.casefold() in answer for phrase in forbidden)
+        passed = all(_normalize_fact_text(phrase) in answer for phrase in required)
+    passed = passed and not any(_normalize_fact_text(phrase) in answer for phrase in forbidden)
     return {"key": "answer_facts", "score": int(passed)}
 
 

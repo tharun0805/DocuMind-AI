@@ -50,7 +50,9 @@ RAG mode also runs the application's `generate_answer` path and uploads a
 deterministic answer-facts score. It makes provider calls and may use quota.
 Both commands run cases sequentially. They print an experiment URL; open it
 in LangSmith to inspect each case and compare experiments. The dataset is
-named `documind-synthetic-rag-v1`.
+named `documind-synthetic-rag-v2`. The earlier v1 dataset remains available
+for comparison; its overly literal answer score should not be used as a
+quality baseline.
 
 If that dataset already exists, the script checks its questions, excerpts,
 and reference outputs against the reviewed fixtures. It stops if they differ;

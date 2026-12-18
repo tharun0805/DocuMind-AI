@@ -1,7 +1,7 @@
 """Reviewed, invented cases that are safe to send to LangSmith Cloud."""
 
-DATASET_NAME = "documind-synthetic-rag-v1"
-DATASET_VERSION = "1"
+DATASET_NAME = "documind-synthetic-rag-v2"
+DATASET_VERSION = "2"
 
 ATLAS_BUDGET = (
     "The fictional Atlas project has a budget of 42000 credits for this planning cycle. "
@@ -56,7 +56,7 @@ CASES = (
         "relevant": (VEGA_RETENTION,),
         "answer": "The invented Vega policy retains logs for 14 days.",
         "required": ("14 days",),
-        "forbidden": ("30 days",),
+        "forbidden": ("Vega logs are retained for 30 days",),
         "abstain": False,
     },
     {

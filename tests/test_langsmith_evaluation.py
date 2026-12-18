@@ -105,6 +105,24 @@ class LangSmithEvaluationTests(unittest.TestCase):
         self.assertEqual(classify_intent("What is the sum of the two budgets?"),
                          "computational")
 
+    def test_answer_facts_accepts_number_formatting_and_scoped_contrasts(self):
+        rows = {row["inputs"]["case_id"]: row for row in examples()}
+        budget = rows["atlas-budget"]
+        for amount in ("42,000", "42 000", "42\u202f000"):
+            with self.subTest(amount=amount):
+                self.assertEqual(answer_facts(budget["inputs"],
+                                              {"answer": f"Atlas budget: **{amount}** credits."},
+                                              budget["reference_outputs"])["score"], 1)
+
+        vega = rows["vega-retention"]
+        answer = ("Vega logs are retained for **14 days**. "
+                  "Orion logs are retained for 30 days; that rule does not apply to Vega.")
+        self.assertEqual(answer_facts(vega["inputs"], {"answer": answer},
+                                      vega["reference_outputs"])["score"], 1)
+        self.assertEqual(answer_facts(vega["inputs"],
+                                      {"answer": "Vega logs are retained for **30 days**."},
+                                      vega["reference_outputs"])["score"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
