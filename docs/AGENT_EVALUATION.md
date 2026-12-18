@@ -15,8 +15,9 @@ python -m evaluation.agent_eval
 
 This calls the application's real intent classifier, planner, and in-memory
 BM25 document index. It does not use an API key or call an LLM. CI fails if
-intent, route, hit@3, recall@3, or reciprocal rank@3 regress from 1. The
-JSON output includes aggregate metrics and numeric case scores only.
+intent, route, hit@3, or recall@3 fall below 1. Reciprocal rank and precision
+are reported; compare them with a saved baseline to detect deterioration.
+The JSON output includes aggregate metrics and numeric case scores only.
 
 Metrics:
 

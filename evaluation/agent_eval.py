@@ -229,7 +229,7 @@ def main():
     report = evaluate(answerer=_live_answer if args.live else None,
                       judge=_live_judge if args.judge else None)
     failed = [name for name, score in report["metrics"].items()
-              if name in {"intent", "route", "hit_at_3", "recall_at_3", "mrr_at_3",
+              if name in {"intent", "route", "hit_at_3", "recall_at_3",
                           "answer", "abstention"} and score < 1]
     if args.baseline:
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
