@@ -55,6 +55,10 @@ Store provider keys in deployment secrets and test with two separate browser ses
 
 For a prioritized list of production features, integrations, and deployment work, see [Product roadmap](docs/PRODUCT_ROADMAP.md).
 
+**LangSmith Cloud evaluation**
+- Run an explicit experiment on reviewed, invented RAG cases and inspect scores in LangSmith's Datasets and Experiments views. Normal chats and uploaded documents are not sent to LangSmith by this integration.
+- Setup and commands: [LangSmith evaluation guide](docs/LANGSMITH_EVALUATION.md).
+
 **Document Understanding**
 - Upload PDF, DOCX, PPTX, XLSX, CSV, or TXT files
 - Uploaded files are parsed from memory and limited to 25 MB each, 10 documents and 100 MB per session. Original bytes, extracted text, and search indexes remain in that session until removed or the session ends.
@@ -99,6 +103,7 @@ For a prioritized list of production features, integrations, and deployment work
 | Retrieval Strategy | Hybrid with Reciprocal Rank Fusion |
 | Agent Framework | LangGraph |
 | LLM Framework | LangChain |
+| Evaluation | LangSmith Cloud (opt-in synthetic experiments) |
 | Logging | Loguru |
 | Containerization | Docker |
 
@@ -108,7 +113,7 @@ For a prioritized list of production features, integrations, and deployment work
 
 Before you begin, make sure you have:
 
-- Python 3.9 or higher
+- Python 3.11 or higher
 - Git
 - A free Groq API key — get one at https://console.groq.com
 - A free Google API key — get one at https://aistudio.google.com/app/apikey

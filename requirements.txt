@@ -28,6 +28,7 @@ speechrecognition
 streamlit-mic-recorder
 reportlab
 langchain-groq
+langsmith==0.18.0
 plotly
 kaleido
 pillow
