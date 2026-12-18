@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from agents.intent_agent import classify_intent
+from retrieval.document_index import DocumentIndex
 from evaluation.agent_eval import (
     CASES, _answer_passes, _evidence_scores, _live_judge, _retrieval_scores,
     compare_to_baseline, evaluate, load_dataset,
@@ -11,6 +13,16 @@ from evaluation.agent_eval import (
 
 
 class AgentEvaluationTests(unittest.TestCase):
+    def test_summary_is_not_misclassified_as_sum(self):
+        self.assertEqual(classify_intent("Summarize the Atlas project budget and owner."), "summary")
+        self.assertEqual(classify_intent("Sum the units in this table."), "computational")
+
+    def test_question_punctuation_does_not_hide_retrieval_terms(self):
+        budget = next(case for case in CASES if case.id == "budget")
+        index = DocumentIndex(list(budget.chunks), enable_vector=False)
+        self.assertEqual(index.search("What is the Atlas project budget?", k=1),
+                         [budget.chunks[0]])
+
     def test_offline_suite_uses_real_routing_and_retrieval_without_provider(self):
         with patch("utils.llm_provider.invoke_with_fallback", side_effect=AssertionError("provider called")):
             report = evaluate()
