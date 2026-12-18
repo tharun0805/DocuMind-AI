@@ -6,6 +6,7 @@ from html import escape
 
 import streamlit as st
 
+from app import agent_observability
 from app import general_service as service
 from app import skills_ui
 from app import workspace_identity
@@ -91,6 +92,7 @@ def _sidebar():
                     st.rerun()
         st.divider()
         st.selectbox("Provider", ["Auto", "Groq", "Gemini"], key="general_provider")
+        agent_observability.render_controls()
 
 
 def _sources_page():
@@ -228,6 +230,7 @@ def _chat_page():
         except ValueError as exc:
             st.error(str(exc))
             return
+        trace = agent_observability.begin_if_enabled(st.session_state, "chat")
         try:
             with st.spinner("Thinking…"):
                 response, citations = service.answer(
@@ -238,10 +241,15 @@ def _chat_page():
                     depth=st.session_state.general_depth,
                     use_web=st.session_state.general_web,
                     skill=skill,
+                    **({"trace": trace} if trace is not None else {}),
                 )
             citations["skill"] = skill["display_name"] if skill else None
             _repo().add_message(identifier, "assistant", response, json.dumps(citations))
+            if trace is not None:
+                trace.finish()
         except Exception as exc:
+            if trace is not None:
+                trace.finish("error")
             st.session_state.general_error = str(exc)
         st.rerun()
 

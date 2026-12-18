@@ -1,5 +1,5 @@
 from loguru import logger
- 
+
  
 # ── Custom Exception Hierarchy ─────────────────────────────────────
  
@@ -120,7 +120,7 @@ def _classify(error_msg: str, error_type: str) -> str:
  
 def handle_error(error: Exception, context: str = "") -> str:
     """
-    Log the full error internally and return a user-friendly message.
+    Log only the error type and return a user-friendly message.
  
     Args:
         error:   The exception that was caught.
@@ -132,11 +132,8 @@ def handle_error(error: Exception, context: str = "") -> str:
     """
     error_type = type(error).__name__
     error_msg = str(error)
-    prefix = f"[{context}] " if context else ""
- 
-    # Full error logged internally
-    logger.error(f"{prefix}{error_type}: {error_msg}")
-    logger.exception(error)
+    # Exception text and traceback may include document or prompt content.
+    logger.error(f"Operation failed: {error_type}")
  
     category = _classify(error_msg, error_type)
     return _USER_MESSAGES[category]
@@ -154,4 +151,4 @@ def safe_execute(func, *args, context: str = "", fallback=None, **kwargs):
     except Exception as e:
         handle_error(e, context=context)
         return fallback
- 
+

@@ -17,7 +17,7 @@ def transcribe_audio_file(audio_bytes: bytes) -> dict:
             if text:
                 return {"success": True, "text": text}
         except Exception as exc:
-            logger.warning(f"Groq transcription unavailable: {type(exc).__name__}: {exc}")
+            logger.warning(f"Groq transcription unavailable: {type(exc).__name__}")
     try:
         import speech_recognition as sr
     except ImportError:
@@ -47,7 +47,7 @@ def transcribe_audio_file(audio_bytes: bytes) -> dict:
         }
 
     except sr.RequestError as e:
-        logger.error(f"Speech recognition service error: {e}")
+        logger.error(f"Speech recognition service error: {type(e).__name__}")
         return {
             "success": False,
             "text": "",

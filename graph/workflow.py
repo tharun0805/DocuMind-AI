@@ -1,4 +1,5 @@
 from typing import TypedDict
+from time import perf_counter
 import streamlit as st
 from langgraph.graph import StateGraph, END
 from loguru import logger
@@ -64,7 +65,7 @@ def _dataframe_node(state: AgentState) -> AgentState:
             file_bytes=state.get("file_bytes"),
         )
     except Exception as e:
-        logger.error(f"Dataframe node error: {e}")
+        logger.error(f"Dataframe node error: {type(e).__name__}")
         # Fallback to retrieval
         from agents.retriever_agent import retrieve_context
         from agents.qa_agent import generate_answer
@@ -122,8 +123,9 @@ def run_workflow(
     doc_text: str = "",
     document_index=None,
     skill=None,
+    trace=None,
 ) -> dict:
-    logger.debug(f"Workflow: {question[:60]}")
+    logger.debug("Document workflow started")
     app = _get_app()
 
     chat_history = ""
@@ -142,14 +144,20 @@ def run_workflow(
         skill=skill,
     )
 
+    started = perf_counter()
     try:
         final = app.invoke(initial)
     except Exception as e:
-        logger.error(f"Workflow invoke error: {e}")
+        if trace is not None:
+            trace.record("workflow", (perf_counter() - started) * 1000, outcome="error")
+        logger.error(f"Workflow invoke error: {type(e).__name__}")
         return {"answer": "", "evidence": []}
 
     answer   = final.get("answer", "") or ""
     evidence = final.get("evidence", []) or []
+    if trace is not None:
+        trace.record("workflow", (perf_counter() - started) * 1000,
+                     outcome="ok" if answer.strip() else "empty")
 
     if answer.strip() and memory is not None:
         memory.add_human_message(question)

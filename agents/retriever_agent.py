@@ -24,5 +24,5 @@ def retrieve_context(question: str, k: int = 8, document_index=None) -> str:
         logger.debug(f"Retrieved {len(chunks)} chunks")
         return context
     except Exception as e:
-        logger.error(f"Retrieval error: {e}")
+        logger.error(f"Retrieval error: {type(e).__name__}")
         return ""

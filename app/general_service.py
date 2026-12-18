@@ -2,6 +2,7 @@
 
 import json
 import re
+from time import perf_counter
 from pathlib import Path
 
 
@@ -91,9 +92,20 @@ def _refuses_user_supplied_facts(question, response):
 
 
 def answer(question, history, sources, notes, provider="Auto", mode="Auto",
-           audience="General", depth="Balanced", use_web=False, skill=None):
+           audience="General", depth="Balanced", use_web=False, skill=None, trace=None):
+    started = perf_counter()
     passages = retrieve(question, sources)
-    web = web_search(question) if use_web else []
+    if trace is not None:
+        trace.record("retrieval", (perf_counter() - started) * 1000, count=len(passages))
+    started = perf_counter()
+    try:
+        web = web_search(question) if use_web else []
+    except Exception:
+        if trace is not None:
+            trace.record("web_search", (perf_counter() - started) * 1000, outcome="error")
+        raise
+    if trace is not None and use_web:
+        trace.record("web_search", (perf_counter() - started) * 1000, count=len(web))
     evidence = []
     for index, passage in enumerate(passages, 1):
         passage["label"] = f"K{index}"
@@ -119,8 +131,12 @@ User question:\n{question[:4000]}
     failures = []
     deferred_refusal = None
     for candidate in order:
+        started = perf_counter()
         try:
             content = _call_provider(prompt, candidate)
+            if trace is not None:
+                trace.record("provider", (perf_counter() - started) * 1000,
+                             outcome="ok" if content else "empty", provider=candidate)
             if content:
                 if _refuses_user_supplied_facts(question, content):
                     if provider == "Auto":
@@ -139,6 +155,9 @@ User question:\n{question[:4000]}
                                  "web": [item for item in web if item["label"] in cited],
                                  "provider": candidate, "skill": skill["display_name"] if skill else None}
         except Exception as exc:
+            if trace is not None:
+                trace.record("provider", (perf_counter() - started) * 1000,
+                             outcome="error", provider=candidate)
             failures.append(f"{candidate}: {type(exc).__name__}")
     if deferred_refusal:
         content, candidate = deferred_refusal

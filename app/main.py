@@ -21,7 +21,7 @@ import time
 from html import escape
 
 import streamlit as st
-from app import skills_ui, workspace_identity
+from app import agent_observability, skills_ui, workspace_identity
 from loguru import logger
 
 import sys as _sys
@@ -53,7 +53,7 @@ def load_core():
             else:
                 logger.debug("HARDCODING GUARD: clean.")
         except Exception as e:
-            logger.debug(f"HARDCODING GUARD skipped: {e}")
+            logger.debug(f"HARDCODING GUARD skipped: {type(e).__name__}")
 
     threading.Thread(target=_run_guard, daemon=True).start()
 
@@ -134,7 +134,7 @@ def poll_suggestions(deps):
         try:
             doc["prompts"] = future.result()
         except Exception as exc:
-            logger.warning(f"Could not tailor suggestions: {exc}")
+            logger.warning(f"Could not tailor suggestions: {type(exc).__name__}")
         doc["prompt_future"] = None
         st.rerun()
     render_suggestions(deps)
@@ -389,7 +389,7 @@ ANSWER:"""
             raise ValueError("empty")
         return ans
     except Exception as e:
-        logger.error(f"direct_summarize: {e}")
+        logger.error(f"direct_summarize: {type(e).__name__}")
         from utils.llm_provider import LLMServiceError
         return str(e) if isinstance(e, LLMServiceError) else "The AI request failed. Please check the app logs."
 
@@ -416,7 +416,7 @@ OUTPUT:"""
     try:
         content = llm_call(tpl, {"doc_text": doc_text[:10000], "instruction": instruction}, temp=0.0)
     except Exception as e:
-        logger.error(f"regen_document: {e}")
+        logger.error(f"regen_document: {type(e).__name__}")
         content = doc_text[:3000]
     return {
         "docx": gen_file(content, "docx"),
@@ -632,7 +632,7 @@ def build_generated_document(doc_text, instruction, file_path="", file_bytes=Non
             }, content
 
         except Exception as e:
-            logger.error(f"CSV/Excel document generation failed: {e}")
+            logger.error(f"CSV/Excel document generation failed: {type(e).__name__}")
 
     # ── Text document with record limit ───────────────────────────────────────
     if record_limit and doc_text:
@@ -647,7 +647,7 @@ def build_generated_document(doc_text, instruction, file_path="", file_bytes=Non
                     "txt":  gen_file(content, "txt"),
                 }, content
         except Exception as e:
-            logger.error(f"Text record split failed: {e}")
+            logger.error(f"Text record split failed: {type(e).__name__}")
 
     # ── LLM fallback for all other transformations ────────────────────────────
     return regen_document(doc_text, instruction)
@@ -742,7 +742,7 @@ Rules:
                 figs.append((title, f))
         return figs
     except Exception as e:
-        logger.error(f"gen_charts: {e}")
+        logger.error(f"gen_charts: {type(e).__name__}")
         return []
 
 
@@ -803,7 +803,7 @@ WRONG3: [plausible but incorrect option]
         return parse_quiz(raw, source_text=sampled)
 
     except Exception as e:
-        logger.error(f"gen_quiz: {e}")
+        logger.error(f"gen_quiz: {type(e).__name__}")
         return {"error": str(e)}
 
 def _render_quiz_legacy(quiz, ks):
@@ -1220,7 +1220,7 @@ def gen_file_pdf(content, title="DocuMind AI Report"):
         doc.build(story)
         return buf.getvalue()
     except Exception as e:
-        logger.error(f"PDF generation error: {e}")
+        logger.error(f"PDF generation error: {type(e).__name__}")
         return content.encode("utf-8")
 
 
@@ -1327,7 +1327,7 @@ def gen_file_xlsx(content, title="DocuMind AI Report"):
         wb.save(buf)
         return buf.getvalue()
     except Exception as e:
-        logger.error(f"XLSX generation error: {e}")
+        logger.error(f"XLSX generation error: {type(e).__name__}")
         import pandas as pd
         df = pd.DataFrame({"Content": [l.strip() for l in content.split("\n") if l.strip()]})
         buf = io.BytesIO()
@@ -1393,7 +1393,7 @@ Include as many rows as are in the document. Keep original column names."""
                 for _, row in df.iterrows():
                     md_table += "| " + " | ".join([str(v) for v in row.values]) + " |\n"
                 return gen_file_xlsx(md_table, title="DocuMind AI - Data Export")
-    except Exception as e: logger.error(f"gen_excel: {e}")
+    except Exception as e: logger.error(f"gen_excel: {type(e).__name__}")
     return gen_file_xlsx(doc_text[:8000], title="DocuMind AI - Document Export")
 
 
@@ -1481,7 +1481,7 @@ def gen_pptx(content, title="DocuMind AI"):
         buf = io.BytesIO()
         prs.save(buf)
         return buf.getvalue()
-    except Exception as e: logger.error(f"gen_pptx: {e}"); return None
+    except Exception as e: logger.error(f"gen_pptx: {type(e).__name__}"); return None
 
 
 
@@ -1694,7 +1694,7 @@ def process_doc(f, deps):
         return True
 
     except Exception as e:
-        logger.error(f"process_doc: {e}")
+        logger.error(f"process_doc: {type(e).__name__}")
         st.error(str(e))
         return False
 
@@ -1725,7 +1725,7 @@ def process_multi_parallel(files, deps):
             return f.name, {"name": f.name, "path": f.name, "bytes": raw, "text": text, "chunks": chunks,
                             "hash": file_hash, "chat": [], "quiz_store": {}}, None
         except Exception as exc:
-            logger.warning(f"Could not process {f.name}: {exc}")
+            logger.warning(f"Could not process upload: {type(exc).__name__}")
             return f.name, None, "Could not read this file."
     with ThreadPoolExecutor(max_workers=min(total, 3)) as ex:
         futs = {ex.submit(proc_one, f): f.name for f in files}
@@ -1829,6 +1829,8 @@ def _answer_streaming(question, intent, display_question=None):
     if quiz_context:
         history = f"CURRENT INTERACTIVE QUIZ STATE:\n{quiz_context}\n\n{history}".strip()
     previous = memory.get_history() if memory else []
+    trace = agent_observability.begin_if_enabled(st.session_state, "documents")
+    retrieval_started = time.perf_counter()
     query = contextualize_query(visible_question, previous)
     context = retrieve_context(query, document_index=st.session_state.document_index)
     if any(term in question.lower() for term in ("summarize", "summary", "key points", "overview")):
@@ -1840,6 +1842,9 @@ def _answer_streaming(question, intent, display_question=None):
         source_chunks = [part.strip() for part in re.split(r"\[(?:MIDDLE|END)\]", context) if part.strip()]
     else:
         source_chunks = [chunk.strip() for chunk in context.split("\n\n---\n\n") if chunk.strip()][:3]
+    if trace is not None:
+        trace.record("retrieval", (time.perf_counter() - retrieval_started) * 1000,
+                     count=len(source_chunks))
     st.session_state.chat.append({"role": "human", "content": visible_question})
     st.session_state.is_processing = True
     with st.chat_message("user"):
@@ -1847,6 +1852,7 @@ def _answer_streaming(question, intent, display_question=None):
     assistant_box = st.chat_message("assistant")
     with assistant_box:
         succeeded = True
+        provider_started = time.perf_counter()
         try:
             skill_kwargs = {"skill": skill} if skill else {}
             answer = st.write_stream(stream_answer(question, context, history, st.session_state.answer_mode,
@@ -1857,9 +1863,13 @@ def _answer_streaming(question, intent, display_question=None):
             st.error(answer)
         except Exception as exc:
             succeeded = False
-            logger.error(f"Streaming answer failed: {type(exc).__name__}: {exc}")
+            logger.error(f"Streaming answer failed: {type(exc).__name__}")
             answer = "The answer was interrupted. Please try again."
             st.error(answer)
+    if trace is not None:
+        trace.record("provider", (time.perf_counter() - provider_started) * 1000,
+                     outcome="ok" if succeeded and answer else "empty" if succeeded else "error")
+        trace.finish("ok" if succeeded and answer else "error")
     st.session_state.is_processing = False
     answer = str(answer or "").strip()
     if answer:
@@ -2045,6 +2055,7 @@ def answer_q(question, deps, display_question=None):
 
         # ── Workflow for text docs or when fast-path returned nothing ─────────
         if not answer:
+            workflow_trace = agent_observability.begin_if_enabled(st.session_state, "documents")
             try:
                 result = deps["run_workflow"](
                     question=question,
@@ -2055,6 +2066,7 @@ def answer_q(question, deps, display_question=None):
                     doc_text=st.session_state.doc_text,
                     document_index=st.session_state.document_index,
                     skill=skill,
+                    **({"trace": workflow_trace} if workflow_trace is not None else {}),
                 )
                 if isinstance(result, dict):
                     answer   = result.get("answer", "") or result.get("output", "") or ""
@@ -2063,8 +2075,12 @@ def answer_q(question, deps, display_question=None):
                 else:
                     answer = str(result) if result else ""
                 answer = answer.strip()
+                if workflow_trace is not None:
+                    workflow_trace.finish("ok" if answer else "error")
             except Exception as e:
-                logger.error(f"workflow: {e}")
+                if workflow_trace is not None:
+                    workflow_trace.finish("error")
+                logger.error(f"workflow: {type(e).__name__}")
 
         # ── Fallback ──────────────────────────────────────────────────────────
         _empty = {"none", "result: none", "none.", "", "n/a"}
@@ -2476,7 +2492,7 @@ def show_startup_check():
         st.session_state["startup_results"] = results
         st.session_state["startup_checked"] = True
     except Exception as e:
-        logger.error(f"Startup check failed: {e}")
+        logger.error(f"Startup check failed: {type(e).__name__}")
         st.session_state["startup_checked"] = True
         st.session_state["startup_results"] = {"errors": [str(e)], "warnings": []}
 
@@ -2514,7 +2530,7 @@ def run_multi_document_question(question, compare=False):
             else:
                 answer = lazy("agents.multi_document_agent", "query_multiple_documents")(question, docs, skill=skill)
         except Exception as exc:
-            logger.warning(f"Multi-document request failed: {type(exc).__name__}: {exc}")
+            logger.warning(f"Multi-document request failed: {type(exc).__name__}")
             answer = compare_docs_direct(docs, skill=skill) if compare else query_multi_direct(question, docs, skill=skill)
     answer = str(answer or "").strip() or "I could not complete that request. Please try again."
     st.session_state.multi_chat.append({"role": "assistant", "content": answer,
@@ -2621,6 +2637,7 @@ def main():
 
     with st.sidebar:
         workspace_identity.render_workspace_navigation()
+        agent_observability.render_controls()
         st.markdown("""
 <div class='dm-logo'>
   <div style='flex-shrink:0;'>

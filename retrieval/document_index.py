@@ -35,7 +35,7 @@ class DocumentIndex:
                 with self._lock:
                     self._vector = vector
             except Exception as exc:
-                logger.warning(f"Document vector build failed: {exc}")
+                logger.warning(f"Document vector build failed: {type(exc).__name__}")
 
         threading.Thread(target=build, daemon=True).start()
 
@@ -47,7 +47,7 @@ class DocumentIndex:
             try:
                 vector_results = [doc.page_content for doc in vector.similarity_search(query, k=k)]
             except Exception as exc:
-                logger.warning(f"Document vector search failed: {exc}")
+                logger.warning(f"Document vector search failed: {type(exc).__name__}")
 
         bm25_results = []
         if self._bm25 is not None:
